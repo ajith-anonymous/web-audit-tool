@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type Request } from "express";
 import { AUDIT_ID_PATTERN, type CreateAuditResponse } from "@website-audit/shared";
 import { AppError } from "../lib/errors.js";
+import { isScreenshotName, readObject, storagePaths } from "../lib/storage.js";
 import { logger } from "../lib/logger.js";
 import type { AuditRepository } from "../services/auditRepository.js";
 import type { JobDispatcher } from "../services/jobDispatcher.js";
@@ -33,6 +34,9 @@ export function auditsRouter(deps: AuditRouteDeps) {
   const r = Router();
 
   r.post("/", deps.createLimiter, async (req, res) => {
+    if (deps.dispatcher.hasCapacity && !deps.dispatcher.hasCapacity()) {
+      throw new AppError(503, "busy", "We're running a lot of audits right now. Please try again in a few minutes.");
+    }
     const target = await deps.validateUrl(req.body?.url, deps.validateOptions);
     const created = await deps.repo.create({
       websiteUrl: target.url,
@@ -64,13 +68,40 @@ export function auditsRouter(deps: AuditRouteDeps) {
 
   r.get("/:id/report", deps.readLimiter, async (req, res) => {
     const id = requireAuditId(req.params.id);
-    const audit = await deps.repo.getPublic(id);
-    if (!audit) throw new AppError(404, "not_found", "Audit not found.");
-    if (audit.status !== "completed") {
-      throw new AppError(409, "report_not_ready", "The report isn't ready yet.");
+    if (!deps.repo.getReport) throw new AppError(501, "not_implemented", "Reports aren't available.");
+    const found = await deps.repo.getReport(id);
+    if (!found) throw new AppError(404, "not_found", "Audit not found.");
+    if (found.view.status !== "completed" || !found.report) {
+      throw new AppError(409, "report_not_ready", found.view.status === "failed" ? "This audit did not complete, so there is no report." : "The report isn't ready yet.");
     }
-    // Report assembly arrives in Phase 6.
-    throw new AppError(501, "not_implemented", "Report generation isn't available yet.");
+    res.json({ audit: found.view, report: found.report, pdfAvailable: Boolean(found.reportPath) });
+  });
+
+  // Screenshots and the PDF are streamed through the API so the Storage bucket never needs to be public.
+  r.get("/:id/screenshots/:name", deps.readLimiter, async (req, res) => {
+    const id = requireAuditId(req.params.id);
+    const name = String(req.params.name).replace(/\.png$/, "");
+    if (!isScreenshotName(name)) throw new AppError(404, "not_found", "Screenshot not found.");
+    const audit = await deps.repo.getPublic(id);
+    if (!audit) throw new AppError(404, "not_found", "Screenshot not found.");
+    const buf = await readObject(storagePaths.screenshot(id, name));
+    if (!buf) throw new AppError(404, "not_found", "Screenshot not found.");
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.send(buf);
+  });
+
+  r.get("/:id/report.pdf", deps.readLimiter, async (req, res) => {
+    const id = requireAuditId(req.params.id);
+    const found = deps.repo.getReport ? await deps.repo.getReport(id) : null;
+    if (!found?.reportPath) throw new AppError(404, "not_found", "PDF report not found.");
+    const buf = await readObject(found.reportPath);
+    if (!buf) throw new AppError(404, "not_found", "PDF report not found.");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="website-audit-${found.view.hostname}.pdf"`);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.send(buf);
   });
 
   return r;

@@ -1,4 +1,5 @@
-import { Link, useParams } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { AUDIT_STAGES } from "@website-audit/shared";
 import { StageList } from "../components/StageList";
 import { useAuditPolling } from "../lib/useAuditPolling";
@@ -13,6 +14,13 @@ const STATUS_TEXT = {
 export function AuditPage() {
   const { id = "" } = useParams();
   const { audit, error } = useAuditPolling(id);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (audit?.status === "completed") {
+      const t = setTimeout(() => navigate(`/audits/${id}/report`), 1200);
+      return () => clearTimeout(t);
+    }
+  }, [audit?.status, id, navigate]);
 
   if (error?.status === 404) {
     return (
@@ -75,7 +83,18 @@ export function AuditPage() {
             keep this page open or come back to this link later.
           </div>
         )}
-        {audit.status === "failed" && audit.error && <div className="notice notice-error">{audit.error.message}</div>}
+        {audit.status === "failed" && audit.error && (
+          <div className="notice notice-error">
+            {audit.error.message}{" "}
+            <Link to="/">Start a new audit</Link>
+          </div>
+        )}
+        {audit.status === "completed" && (
+          <div className="notice notice-success">
+            Audit complete. Opening your report…{" "}
+            <Link to={`/audits/${id}/report`}>View report</Link>
+          </div>
+        )}
         {error && error.status !== 404 && <div className="notice notice-warn">Connection issue: {error.message} Retrying…</div>}
 
         <StageList stages={audit.stages} />

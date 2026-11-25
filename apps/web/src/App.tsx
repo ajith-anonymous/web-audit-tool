@@ -3,6 +3,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { AuditPage } from "./pages/AuditPage";
 import { HomePage } from "./pages/HomePage";
+import { ReportPage } from "./pages/ReportPage";
 
 export function App() {
   return (
@@ -12,6 +13,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/audits/:id" element={<AuditPage />} />
+          <Route path="/audits/:id/report" element={<ReportPage />} />
           <Route
             path="*"
             element={

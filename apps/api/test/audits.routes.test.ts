@@ -13,6 +13,10 @@ class MemoryRepo implements AuditRepository {
     this.rows.set(id, input);
     return { id, status: "queued" as const };
   }
+  async getReport(id: string) {
+    const view = await this.getPublic(id);
+    return view ? { view, report: null, reportPath: null } : null;
+  }
   async getPublic(id: string): Promise<AuditPublicView | null> {
     const r = this.rows.get(id);
     if (!r) return null;

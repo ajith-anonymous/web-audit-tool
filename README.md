@@ -2,7 +2,7 @@
 
 An internal agency tool that audits e-commerce websites (D2C, jewellery, fashion and other online stores) using a real mobile browser, then produces an evidence-based improvement report.
 
-**Status: Phase 1 complete.** You can submit a URL. The API validates it, including SSRF protection, and creates an audit record in Firestore. The progress page polls the record's real state. No browser worker exists yet (Phase 2), so audits stay `queued`.
+**Status: Phases 1–4 and 6 working; Phase 5 (Gemini) pending a key.** Submit a URL and a Playwright worker audits the store on a 390×844 mobile browser: homepage, 2 listing pages, 3 product pages, a real Add to Cart, the cart and the checkout entry screen (nothing is ever submitted or ordered). Every SOP item becomes a check that ends as **passed**, **issue** or **not verified**. Issues become findings with evidence and screenshots. Results go to Firestore and Storage, then to the report page and a downloadable PDF.
 
 ## Layout
 
@@ -78,6 +78,40 @@ curl localhost:8787/api/health
 
 The response should be `{"ok":true,"checks":{"firestore":true,"storage":true}}`.
 
+## How an audit works
+
+| Stage | What really happens |
+|---|---|
+| Validating website | URL normalised; DNS resolved; private/reserved addresses refused (at submission) |
+| Launching browser | Chromium, 390×844, touch, service workers blocked, SSRF guard on every request |
+| Analysing homepage | Mobile + desktop screenshots, pop-up detection, sticky header, overflow, Core Web Vitals |
+| Discovering product pages | Links classified into category / product / cart / checkout |
+| Product listing pages | Up to 2 listings: prices, filters, sorting, badges, quick add, wishlist |
+| Product detail pages | Up to 3 products: price/MRP, images, video, COD, returns, pincode, reviews, sticky CTA… |
+| Testing cart | Clicks Add to Cart (or Buy Now), checks variant validation, confirmation, quantity, shipping |
+| Inspecting checkout | Opens checkout and reads it. **Never types details, never pays** |
+| Performance | Lighthouse via PageSpeed Insights + crawler lab metrics |
+| AI analysis | Skipped until `GEMINI_API_KEY` is set (Phase 5) |
+| Generating report | Findings, action plan, PDF (uploaded and verified) |
+
+Code: `apps/api/src/worker/` (`pipeline.ts` orchestration, `checks.ts` SOP rules, `browser.ts` guard, `pdf.ts` PDF).
+
+Bot-protected sites are reported as "blocked automated browsing", never bypassed. Failed stages are recorded; an audit keeps its evidence when later stages fail.
+
+### Running the worker
+
+The worker runs inside the API process (`WORKER_ENABLED=true`). It needs Chromium:
+
+```bash
+npx playwright install --with-deps chromium
+```
+
+Optional settings live in `apps/api/.env.example`: `DNS_RESOLVER=doh` (hosts without DNS), `CRAWLER_PROXY` (egress proxy), `PAGESPEED_API_KEY`, `MAX_AUDIT_SECONDS`, `WORKER_CONCURRENCY`.
+
+### Production security note
+
+Playwright can't intercept redirect hops of images/scripts, so the guard detects (but can't prevent) a sub-resource redirect to an internal address. In production, run the worker where egress to private ranges and metadata IPs is blocked: a firewall rule, or `CRAWLER_PROXY` pointing to an SSRF-filtering proxy such as stripe/smokescreen.
+
 ## Tests
 
 ```bash
@@ -102,7 +136,9 @@ npm run typecheck
 |---|---|---|
 | POST | `/api/audits` | Body `{ "url": "yourstore.com" }`. Returns `201 { id, status }`. 10/hour per IP by default. |
 | GET | `/api/audits/:id` | Public view of one audit: status, progress, stages, error. Internal fields are never returned. |
-| GET | `/api/audits/:id/report` | `409` until completed. Report assembly arrives in Phase 6. |
+| GET | `/api/audits/:id/report` | Full report JSON once completed (`409` before). |
+| GET | `/api/audits/:id/screenshots/:name` | Screenshot PNG, streamed from private Storage. |
+| GET | `/api/audits/:id/report.pdf` | PDF report, streamed from private Storage. |
 | GET | `/api/health` | Firestore and Storage connectivity. |
 
 There is no list endpoint. Audit IDs are 144-bit random values, so knowing one ID never exposes another audit.

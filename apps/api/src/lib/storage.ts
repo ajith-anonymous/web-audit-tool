@@ -12,6 +12,7 @@ export const SCREENSHOT_NAMES = [
   "product-mobile",
   "product-2-mobile",
   "product-3-mobile",
+  "add-to-cart-mobile",
   "cart-mobile",
   "checkout-mobile",
 ] as const;
@@ -31,6 +32,19 @@ export const storagePaths = {
     return `audits/${auditId}/reports/final-report.pdf`;
   },
 };
+
+export function isScreenshotName(s: string): s is ScreenshotName {
+  return (SCREENSHOT_NAMES as readonly string[]).includes(s);
+}
+
+/** Read an object back (used to stream screenshots/PDFs through the API without public URLs). */
+export async function readObject(path: string): Promise<Buffer | null> {
+  const file = bucket().file(path);
+  const [exists] = await file.exists();
+  if (!exists) return null;
+  const [buf] = await file.download();
+  return buf;
+}
 
 export interface VerifiedUpload {
   path: string;

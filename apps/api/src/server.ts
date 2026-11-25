@@ -5,23 +5,47 @@ import { logger } from "./lib/logger.js";
 import { createAuditLimiter, readLimiter } from "./middleware/rateLimits.js";
 import { FirestoreAuditRepository } from "./services/auditRepository.js";
 import { noWorkerDispatcher } from "./services/jobDispatcher.js";
-import { systemResolver, validatePublicUrl, type Resolver } from "./services/urlSafety.js";
+import { AuditQueue } from "./worker/queue.js";
+import { cachedResolver, dohResolver, systemResolver, validatePublicUrl, type Resolver } from "./services/urlSafety.js";
 
 const db = firestore();
 
 const overrides = env.devDnsOverrides;
-const resolver: Resolver = Object.keys(overrides).length
-  ? async (host) => {
-      const ip = overrides[host];
-      if (ip) return [ip];
-      return systemResolver(host);
-    }
-  : systemResolver;
-if (resolver !== systemResolver) logger.warn("DEV_DNS_OVERRIDES active (development only)", { hosts: Object.keys(overrides) });
+const baseResolver: Resolver = env.dnsResolver === "doh" ? dohResolver : systemResolver;
+const resolver: Resolver = cachedResolver(
+  Object.keys(overrides).length
+    ? async (host) => {
+        const ip = overrides[host];
+        if (ip) return [ip];
+        return baseResolver(host);
+      }
+    : baseResolver,
+);
+if (Object.keys(overrides).length) logger.warn("DEV_DNS_OVERRIDES active (development only)", { hosts: Object.keys(overrides) });
+
+const repo = new FirestoreAuditRepository(db);
+const dispatcher = env.worker.enabled
+  ? new AuditQueue(
+      {
+        repo,
+        resolver,
+        config: {
+          maxAuditMs: env.worker.maxAuditMs,
+          navTimeoutMs: env.worker.navTimeoutMs,
+          browserProxy: env.worker.browserProxy,
+          pageSpeedApiKey: env.pageSpeedApiKey,
+          geminiApiKey: env.geminiApiKey,
+        },
+      },
+      env.worker.concurrency,
+      env.worker.maxQueue,
+    )
+  : noWorkerDispatcher;
+if (dispatcher instanceof AuditQueue) dispatcher.recover(repo).catch((err) => logger.error("recovery failed", { err }));
 
 const app = createApp({
-  repo: new FirestoreAuditRepository(db),
-  dispatcher: noWorkerDispatcher,
+  repo,
+  dispatcher,
   validateUrl: validatePublicUrl,
   validateOptions: { blockedHostnames: env.blockedHostnames, resolver },
   ipHashSalt: env.ipHashSalt,

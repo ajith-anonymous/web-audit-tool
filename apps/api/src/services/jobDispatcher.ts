@@ -7,6 +7,8 @@ import { logger } from "../lib/logger.js";
  */
 export interface JobDispatcher {
   dispatch(auditId: string): Promise<void>;
+  /** False when the queue is full; the API then refuses new audits instead of queueing forever. */
+  hasCapacity?(): boolean;
 }
 
 export const noWorkerDispatcher: JobDispatcher = {

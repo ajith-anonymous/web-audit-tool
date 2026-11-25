@@ -137,6 +137,42 @@ export const systemResolver: Resolver = async (hostname) => {
   return results.map((r) => r.address);
 };
 
+/**
+ * DNS-over-HTTPS resolver (Google Public DNS JSON API). Useful where the host has no usable
+ * system DNS. Returns A and AAAA answers; CNAME chains are followed by the resolver itself.
+ */
+export const dohResolver: Resolver = async (hostname) => {
+  const query = async (type: "A" | "AAAA") => {
+    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(hostname)}&type=${type}`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { accept: "application/dns-json" },
+    });
+    if (!res.ok) throw Object.assign(new Error(`DoH HTTP ${res.status}`), { code: "ESERVFAIL" });
+    const body = (await res.json()) as { Status: number; Answer?: { type: number; data: string }[] };
+    if (body.Status === 3) return []; // NXDOMAIN
+    if (body.Status !== 0) throw Object.assign(new Error(`DoH status ${body.Status}`), { code: "ESERVFAIL" });
+    const want = type === "A" ? 1 : 28;
+    return (body.Answer ?? []).filter((a) => a.type === want).map((a) => a.data);
+  };
+  const [a, aaaa] = await Promise.all([query("A"), query("AAAA").catch(() => [] as string[])]);
+  const all = [...a, ...aaaa];
+  if (all.length === 0) throw Object.assign(new Error("not found"), { code: "ENOTFOUND" });
+  return all;
+};
+
+/** Caches answers for a short time so the crawler doesn't resolve the same CDN host hundreds of times. */
+export function cachedResolver(inner: Resolver, ttlMs = 60_000): Resolver {
+  const cache = new Map<string, { at: number; p: Promise<string[]> }>();
+  return (host) => {
+    const hit = cache.get(host);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.p;
+    const p = inner(host);
+    cache.set(host, { at: Date.now(), p });
+    p.catch(() => cache.delete(host));
+    return p;
+  };
+}
+
 export interface SafeTarget {
   url: string;
   hostname: string;

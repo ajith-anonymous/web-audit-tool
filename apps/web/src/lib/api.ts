@@ -1,5 +1,11 @@
 import { AUDIT_STAGES, computeProgress, normalizeWebsiteUrl } from "@website-audit/shared";
-import type { ApiErrorBody, AuditPublicView, CreateAuditResponse, StageProgress } from "@website-audit/shared";
+import type { ApiErrorBody, AuditPublicView, AuditReport, CreateAuditResponse, StageProgress } from "@website-audit/shared";
+
+export interface ReportResponse {
+  audit: AuditPublicView;
+  report: AuditReport;
+  pdfAvailable: boolean;
+}
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -33,7 +39,11 @@ export const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === "1";
 const httpApi = {
   createAudit: (url: string) => request<CreateAuditResponse>("/api/audits", { method: "POST", body: JSON.stringify({ url }) }),
   getAudit: (id: string, signal?: AbortSignal) => request<AuditPublicView>(`/api/audits/${encodeURIComponent(id)}`, { signal }),
+  getReport: (id: string) => request<ReportResponse>(`/api/audits/${encodeURIComponent(id)}/report`),
 };
+
+export const screenshotUrl = (id: string, name: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/screenshots/${encodeURIComponent(name)}`;
+export const pdfUrl = (id: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/report.pdf`;
 
 /**
  * Preview builds (VITE_PREVIEW_MODE=1) have no backend. This stand-in keeps audits in memory and
@@ -62,6 +72,9 @@ const previewApi: typeof httpApi = {
     const a = previewStore.get(id);
     if (!a) throw new ApiError(404, "not_found", "Audit not found.");
     return a;
+  },
+  async getReport() {
+    throw new ApiError(409, "report_not_ready", "Reports need the backend, which isn't connected in this preview.");
   },
 };
 

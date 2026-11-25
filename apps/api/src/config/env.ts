@@ -58,4 +58,17 @@ export const env = {
   },
   auditRetentionDays: int("AUDIT_RETENTION_DAYS", 30),
   blockedHostnames: list("BLOCKED_HOSTNAMES"),
+  /** "system" (OS resolver) or "doh" (DNS-over-HTTPS) */
+  dnsResolver: (process.env.DNS_RESOLVER ?? "system") === "doh" ? ("doh" as const) : ("system" as const),
+  worker: {
+    enabled: (process.env.WORKER_ENABLED ?? "true") !== "false",
+    concurrency: Math.max(1, int("WORKER_CONCURRENCY", 1)),
+    maxQueue: int("WORKER_MAX_QUEUE", 20),
+    maxAuditMs: int("MAX_AUDIT_SECONDS", 300) * 1000,
+    navTimeoutMs: int("NAV_TIMEOUT_SECONDS", 30) * 1000,
+    /** Optional outbound proxy for the browser (e.g. an SSRF-filtering egress proxy). */
+    browserProxy: process.env.CRAWLER_PROXY ?? "",
+  },
+  pageSpeedApiKey: process.env.PAGESPEED_API_KEY ?? "",
+  geminiApiKey: process.env.GEMINI_API_KEY ?? "",
 } as const;
