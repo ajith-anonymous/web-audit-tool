@@ -5,6 +5,12 @@ import { resolve } from "node:path";
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
+// An empty GOOGLE_APPLICATION_CREDENTIALS (e.g. the blank line in .env) makes Google's auth library
+// fall back to cloud metadata lookups; treat blank as "not set".
+for (const k of ["GOOGLE_APPLICATION_CREDENTIALS", "FIRESTORE_EMULATOR_HOST", "FIREBASE_STORAGE_EMULATOR_HOST"]) {
+  if (process.env[k] !== undefined && process.env[k]!.trim() === "") delete process.env[k];
+}
+
 function int(name: string, fallback: number): number {
   const v = process.env[name];
   if (v === undefined || v === "") return fallback;

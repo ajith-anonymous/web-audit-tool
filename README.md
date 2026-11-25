@@ -13,6 +13,8 @@ packages/shared  URL normalisation, audit types and stage list shared by both
 firebase/        Firestore and Storage security rules (deny-all for browsers)
 ```
 
+> **Running it locally?** Follow [SETUP.md](SETUP.md) for step-by-step commands.
+
 ## Prerequisites
 
 - Node 20.11+ (22 recommended)

@@ -55,9 +55,12 @@ const app = createApp({
   corsOrigins: env.corsOrigins,
   trustProxy: env.trustProxy,
   healthCheck: async () => {
+    // Never hang the health endpoint if Firebase is unreachable (e.g. emulators not running).
+    const within = (p: Promise<unknown>) =>
+      Promise.race([p.then(() => true, () => false), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))]);
     const [firestoreOk, storageOk] = await Promise.all([
-      db.collection("_health").doc("ping").get().then(() => true, () => false),
-      bucket().getFiles({ maxResults: 1, autoPaginate: false }).then(() => true, () => false),
+      within(db.collection("_health").doc("ping").get()),
+      within(bucket().getFiles({ maxResults: 1, autoPaginate: false })),
     ]);
     return { firestore: firestoreOk, storage: storageOk };
   },

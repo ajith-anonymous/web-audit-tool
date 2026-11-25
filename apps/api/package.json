@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --exclude 'test/**/*.integration.test.ts'",
-    "test:integration": "vitest run test/firebase.integration.test.ts"
+    "test:integration": "vitest run test/firebase.integration.test.ts",
+    "dev:emulators": "tsx watch --env-file=.env.emulators src/server.ts"
   },
   "dependencies": {
     "@website-audit/shared": "0.1.0",
