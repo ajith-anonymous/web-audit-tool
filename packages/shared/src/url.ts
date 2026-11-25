@@ -21,7 +21,8 @@ export function normalizeWebsiteUrl(input: string): NormalizeResult {
   if (/\s/.test(raw)) return { ok: false, error: "URLs can't contain spaces." };
 
   // Accept "example.com" as well as "https://example.com".
-  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw);
+  // "shop.com:8080" or "localhost:3000" is a host and port, not a scheme.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[^/:?#]+:\d+(?:[/?#]|$)/.test(raw);
   if (hasScheme && !/^https?:\/\//i.test(raw)) {
     return { ok: false, error: "Only http:// and https:// websites can be audited." };
   }

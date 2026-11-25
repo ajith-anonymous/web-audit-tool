@@ -31,4 +31,9 @@ describe("normalizeWebsiteUrl", () => {
   ])("rejects %s", (input) => {
     expect(normalizeWebsiteUrl(input).ok).toBe(false);
   });
+
+  it("treats host:port as a domain, not a scheme", () => {
+    expect(normalizeWebsiteUrl("localhost:3000")).toMatchObject({ ok: false, error: "Enter a full domain, for example yourstore.com." });
+    expect(normalizeWebsiteUrl("shop.example.com:443/x")).toMatchObject({ ok: true, url: "https://shop.example.com/x" });
+  });
 });
