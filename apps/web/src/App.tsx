@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router-dom";
+import { Link, Route, Routes } from "react-router-dom";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { AuditPage } from "./pages/AuditPage";
@@ -18,9 +18,9 @@ export function App() {
               <div className="container narrow page-pad">
                 <div className="card empty-state">
                   <h1>Page not found</h1>
-                  <a className="btn btn-primary" href="/">
+                  <Link className="btn btn-primary" to="/">
                     Go home
-                  </a>
+                  </Link>
                 </div>
               </div>
             }

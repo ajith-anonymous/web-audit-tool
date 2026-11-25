@@ -1,4 +1,5 @@
-import type { ApiErrorBody, AuditPublicView, CreateAuditResponse } from "@website-audit/shared";
+import { AUDIT_STAGES, computeProgress, normalizeWebsiteUrl } from "@website-audit/shared";
+import type { ApiErrorBody, AuditPublicView, CreateAuditResponse, StageProgress } from "@website-audit/shared";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -27,7 +28,41 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const api = {
+export const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === "1";
+
+const httpApi = {
   createAudit: (url: string) => request<CreateAuditResponse>("/api/audits", { method: "POST", body: JSON.stringify({ url }) }),
   getAudit: (id: string, signal?: AbortSignal) => request<AuditPublicView>(`/api/audits/${encodeURIComponent(id)}`, { signal }),
 };
+
+/**
+ * Preview builds (VITE_PREVIEW_MODE=1) have no backend. This stand-in keeps audits in memory and
+ * mirrors what the Phase 1 API returns for a valid URL: validation done, everything else pending.
+ * DNS and private-network checks only exist on the real server, so they are not simulated.
+ */
+const previewStore = new Map<string, AuditPublicView>();
+const previewApi: typeof httpApi = {
+  async createAudit(url) {
+    const norm = normalizeWebsiteUrl(url);
+    if (!norm.ok) throw new ApiError(400, "invalid_url", norm.error);
+    await new Promise((r) => setTimeout(r, 600));
+    const bytes = crypto.getRandomValues(new Uint8Array(18));
+    const id = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+    const now = new Date().toISOString();
+    const stages: StageProgress[] = AUDIT_STAGES.map((st, i) =>
+      i === 0 ? { id: st.id, label: st.label, state: "completed", startedAt: now, finishedAt: now } : { id: st.id, label: st.label, state: "pending" },
+    );
+    previewStore.set(id, {
+      id, websiteUrl: norm.url, hostname: norm.hostname, websiteTitle: null, status: "queued", progress: computeProgress(stages),
+      currentStage: null, stages, device: "mobile", createdAt: now, updatedAt: now, completedAt: null, error: null,
+    });
+    return { id, status: "queued" };
+  },
+  async getAudit(id) {
+    const a = previewStore.get(id);
+    if (!a) throw new ApiError(404, "not_found", "Audit not found.");
+    return a;
+  },
+};
+
+export const api = IS_PREVIEW ? previewApi : httpApi;
