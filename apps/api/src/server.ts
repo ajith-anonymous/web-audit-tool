@@ -1,0 +1,50 @@
+import { env } from "./config/env.js";
+import { createApp } from "./app.js";
+import { bucket, firestore } from "./lib/firebase.js";
+import { logger } from "./lib/logger.js";
+import { createAuditLimiter, readLimiter } from "./middleware/rateLimits.js";
+import { FirestoreAuditRepository } from "./services/auditRepository.js";
+import { noWorkerDispatcher } from "./services/jobDispatcher.js";
+import { systemResolver, validatePublicUrl, type Resolver } from "./services/urlSafety.js";
+
+const db = firestore();
+
+const overrides = env.devDnsOverrides;
+const resolver: Resolver = Object.keys(overrides).length
+  ? async (host) => {
+      const ip = overrides[host];
+      if (ip) return [ip];
+      return systemResolver(host);
+    }
+  : systemResolver;
+if (resolver !== systemResolver) logger.warn("DEV_DNS_OVERRIDES active (development only)", { hosts: Object.keys(overrides) });
+
+const app = createApp({
+  repo: new FirestoreAuditRepository(db),
+  dispatcher: noWorkerDispatcher,
+  validateUrl: validatePublicUrl,
+  validateOptions: { blockedHostnames: env.blockedHostnames, resolver },
+  ipHashSalt: env.ipHashSalt,
+  retentionDays: env.auditRetentionDays,
+  createLimiter: createAuditLimiter(env.rateLimit.createPerHour),
+  readLimiter: readLimiter(env.rateLimit.readPerMinute),
+  corsOrigins: env.corsOrigins,
+  trustProxy: env.trustProxy,
+  healthCheck: async () => {
+    const [firestoreOk, storageOk] = await Promise.all([
+      db.collection("_health").doc("ping").get().then(() => true, () => false),
+      bucket().getFiles({ maxResults: 1, autoPaginate: false }).then(() => true, () => false),
+    ]);
+    return { firestore: firestoreOk, storage: storageOk };
+  },
+});
+
+const server = app.listen(env.port, () => logger.info("api listening", { port: env.port, env: env.nodeEnv }));
+
+function shutdown(signal: string) {
+  logger.info("shutting down", { signal });
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

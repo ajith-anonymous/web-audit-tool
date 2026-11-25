@@ -1,0 +1,29 @@
+{
+  "name": "website-audit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @website-audit/shared",
+    "dev:api": "npm run build:shared && npm run dev -w @website-audit/api",
+    "dev:web": "npm run build:shared && npm run dev -w @website-audit/web",
+    "build": "npm run build:shared && npm run build -w @website-audit/api && npm run build -w @website-audit/web",
+    "typecheck": "npm run build:shared && npm run typecheck -w @website-audit/api && npm run typecheck -w @website-audit/web",
+    "test": "npm run build:shared && npm run test -w @website-audit/shared && npm run test -w @website-audit/api",
+    "emulators": "firebase emulators:start --only firestore,storage --project demo-website-audit",
+    "test:integration": "npm run build:shared && firebase emulators:exec --only firestore,storage --project demo-website-audit \"npm run test:integration -w @website-audit/api\""
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.37.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}
