@@ -80,6 +80,36 @@ export function ReportPage() {
         </p>
       </section>
 
+      {r.ai.used && r.ai.executiveSummary && (
+        <section className="report-section ai-analysis">
+          <h2>Gemini analysis</h2>
+          <p>{r.ai.executiveSummary}</p>
+          {r.ai.insights && r.ai.insights.length > 0 && (
+            <ul className="ai-insights">
+              {r.ai.insights.map((insight, index) => (
+                <li key={`${insight.title}-${index}`}>
+                  <h3>{insight.title}</h3>
+                  <p>{insight.observation}</p>
+                  <p><strong>Recommended action:</strong> {insight.recommendation}</p>
+                  <p className="muted small">
+                    Related findings:{" "}
+                    {insight.relatedFindingIds.map((findingId, referenceIndex) => {
+                      const finding = r.findings.find((item) => item.id === findingId);
+                      return finding ? (
+                        <span key={findingId}>
+                          {referenceIndex > 0 ? ", " : ""}
+                          <a href={`#${findingId}`}>{finding.issue}</a>
+                        </span>
+                      ) : null;
+                    })}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       <section className="report-section">
         <h2>Performance overview</h2>
         <div className="table-wrap">

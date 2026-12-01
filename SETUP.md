@@ -127,12 +127,12 @@ Optional: in Google Cloud Console → Firestore → **Time-to-live**, add a poli
 
 | What | Where | Needed? |
 |---|---|---|
-| Firebase **web** config (apiKey, appId…) | `apps/web/.env` | Not used: the browser never talks to Firebase directly. Kept for reference only. |
-| Firebase **service-account JSON** | path in `apps/api/.env` → `GOOGLE_APPLICATION_CREDENTIALS` | **Yes for Mode B.** This is the only Firebase credential the app uses. |
+| Firebase **web** config (apiKey, appId…) | Not used | The frontend has no Firebase SDK and needs no Firebase keys. |
+| Firebase **service-account JSON** | path in `apps/api/.env` → `GOOGLE_APPLICATION_CREDENTIALS` | **Yes for local Mode B.** In production, prefer the backend host's attached service account. |
 | PageSpeed Insights API key | `apps/api/.env` → `PAGESPEED_API_KEY` | Recommended. Without it Google allows only a small shared quota, and Lighthouse scores may show "—". Create in Google Cloud Console → APIs & Services → enable "PageSpeed Insights API" → Credentials → API key. |
-| Gemini API key | `apps/api/.env` → `GEMINI_API_KEY` | For Phase 5 (AI analysis), not built yet. https://aistudio.google.com/apikey |
+| Gemini API key | `apps/api/.env` → `GEMINI_API_KEY` | Optional. Adds an AI-generated executive summary and evidence-linked insights to reports. Uses `gemini-3.6-flash` by default; override with `GEMINI_MODEL`. https://aistudio.google.com/apikey |
 
-You do **not** need to add the Firebase web keys again. They're already in `apps/web/.env`, and the app doesn't need them.
+Do not put Firebase, Gemini, or PageSpeed keys in `apps/web/.env` or any `VITE_*` variable. Vite embeds `VITE_*` values in the public frontend build.
 
 After editing `apps/api/.env`, stop the backend (Ctrl+C) and start it again.
 

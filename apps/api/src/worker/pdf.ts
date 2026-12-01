@@ -114,6 +114,10 @@ export function reportHtml(input: PdfInput, shots: ShotMap): string {
     ${(["Critical", "High", "Medium", "Low"] as Severity[]).map((s) => `<div class="tile"><b style="color:${SEV_COLOR[s]}">${r.summary.bySeverity[s]}</b><span>${s}</span></div>`).join("")}
   </div>
   <p class="muted">${r.summary.checksRun} SOP checks run: ${r.summary.passed} passed, ${r.summary.total} issues, ${r.summary.notVerified} could not be verified automatically. ${esc(r.ai.note)}</p>
+  ${r.ai.used && r.ai.executiveSummary ? `<h3>Gemini analysis</h3>
+    <p>${esc(r.ai.executiveSummary)}</p>
+    ${(r.ai.insights ?? []).map((insight) => `<div class="finding"><h4>${esc(insight.title)}</h4><p>${esc(insight.observation)}</p><p><b>Recommended action:</b> ${esc(insight.recommendation)}</p><p class="f-meta">Related finding IDs: ${insight.relatedFindingIds.map(esc).join(", ")}</p></div>`).join("")}
+    <p class="muted">AI-generated synthesis supplements the automated findings; it does not change finding counts or priorities.</p>` : ""}
 
   <h3>Performance overview</h3>
   <table>

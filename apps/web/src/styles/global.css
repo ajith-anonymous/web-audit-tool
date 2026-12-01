@@ -181,6 +181,12 @@ main { flex: 1; }
 @media (min-width: 768px) { .report-section { padding: 28px; } }
 .report-section h2 { font-size: 1.25rem; }
 .report-section h3 { font-size: 1rem; }
+.ai-analysis { border-color: #dfe3ff; background: linear-gradient(135deg, #fff, #f8f8ff); }
+.ai-insights { display: grid; gap: 12px; margin: 0; padding-left: 20px; }
+.ai-insights li { padding-left: 4px; }
+.ai-insights h3 { margin-bottom: 6px; }
+.ai-insights p + p { margin-top: 6px; }
+.ai-insights a { color: var(--accent); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
 .tile { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; }
 .tile b { font-size: 1.8rem; font-variant-numeric: tabular-nums; line-height: 1.1; }

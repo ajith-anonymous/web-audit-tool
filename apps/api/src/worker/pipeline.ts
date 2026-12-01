@@ -6,6 +6,8 @@ import {
   type AuditError,
   type AuditReport,
   type AuditStageId,
+  type CheckResult,
+  type Finding,
   type PageSummary,
   type PageType,
   type PerformanceReport,
@@ -39,6 +41,7 @@ import { collectEvidence, collectScrolledState, simulateFirstInteraction, type P
 import { renderReportPdf, type ShotMap } from "./pdf.js";
 import { measureLab, runPageSpeed, VITALS_INIT_SCRIPT } from "./perf.js";
 import { PixelMonitor } from "./pixel.js";
+import { analyzeWithGemini, GeminiAnalysisError } from "./gemini.js";
 
 export interface PipelineConfig {
   maxAuditMs: number;
@@ -46,6 +49,7 @@ export interface PipelineConfig {
   browserProxy: string;
   pageSpeedApiKey: string;
   geminiApiKey: string;
+  geminiModel: string;
 }
 
 export interface PipelineDeps {
@@ -144,7 +148,12 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       const note = await fn();
       await stages.set(id, "completed", note ?? undefined);
     } catch (err) {
-      const msg = err instanceof AuditFailure ? err.error.message : err instanceof NavigationError ? err.message : "This step failed unexpectedly.";
+      const msg =
+        err instanceof AuditFailure
+          ? err.error.message
+          : err instanceof NavigationError || err instanceof GeminiAnalysisError
+            ? err.message
+            : "This step failed unexpectedly.";
       logger.warn("stage failed", { auditId, stage: id, err });
       await stages.set(id, "failed", msg);
       if (opts.fatal) throw err instanceof AuditFailure ? err : new AuditFailure(toAuditError(err));
@@ -429,19 +438,40 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       return perf.pageSpeed ? `Lighthouse mobile performance score ${perf.pageSpeed.performanceScore ?? "n/a"}.` : perf.pageSpeedError!;
     });
 
+    evidence.pixel = pixel.report();
+    const { checks, findings }: { checks: CheckResult[]; findings: Finding[] } = runChecks(evidence);
+    let ai: AuditReport["ai"] = {
+      used: false,
+      note: config.geminiApiKey
+        ? "Gemini analysis did not complete; automated findings and priorities are unchanged."
+        : "No Gemini API key configured; findings come from automated SOP checks only.",
+    };
+
     // ---------------- AI ----------------
     if (!config.geminiApiKey) {
       await stages.set("ai", "skipped", "Skipped: no Gemini API key is configured. Findings below come from automated checks only.");
     } else {
-      await stages.set("ai", "skipped", "AI analysis is not enabled in this build yet (Phase 5).");
+      await stage("ai", async () => {
+        const analysis = await analyzeWithGemini(config.geminiApiKey, config.geminiModel, {
+          hostname: job.hostname,
+          platform,
+          checks,
+          findings,
+          performance: perf,
+        });
+        ai = {
+          used: true,
+          note: "Gemini-generated synthesis supplements the automated findings; it does not change finding counts or priorities.",
+          ...analysis,
+        };
+        return `Gemini generated ${analysis.insights.length} cross-finding insight(s).`;
+      });
     }
 
     // ---------------- Report ----------------
     await stage(
       "report",
       async () => {
-        evidence.pixel = pixel.report();
-        const { checks, findings } = runChecks(evidence);
         const safety = guardLog.blocked.filter((b) => b.reason !== "off-site-navigation");
         if (safety.length) {
           const hosts = [...new Set(safety.map((b) => { try { return new URL(b.url).hostname; } catch { return b.url.slice(0, 40); } }))].slice(0, 5);
@@ -468,7 +498,7 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
           findings,
           checks,
           actionPlan: buildActionPlan(findings),
-          ai: { used: false, note: config.geminiApiKey ? "AI analysis is not enabled in this build yet." : "No Gemini API key configured; findings come from automated SOP checks only." },
+          ai,
           limitations: [...new Set(limitations)],
         };
         let reportPath: string | null = null;

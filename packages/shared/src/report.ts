@@ -112,6 +112,13 @@ export interface ActionPlanItem {
   effort: Effort;
 }
 
+export interface AiInsight {
+  title: string;
+  observation: string;
+  recommendation: string;
+  relatedFindingIds: string[];
+}
+
 export interface AuditReport {
   generatedAt: string;
   platform: string | null;
@@ -122,7 +129,7 @@ export interface AuditReport {
   findings: Finding[];
   checks: CheckResult[];
   actionPlan: ActionPlanItem[];
-  ai: { used: boolean; note: string };
+  ai: { used: boolean; note: string; executiveSummary?: string; insights?: AiInsight[] };
   limitations: string[];
 }
 

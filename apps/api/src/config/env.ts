@@ -76,5 +76,6 @@ export const env = {
     browserProxy: process.env.CRAWLER_PROXY ?? "",
   },
   pageSpeedApiKey: process.env.PAGESPEED_API_KEY ?? "",
-  geminiApiKey: process.env.GEMINI_API_KEY ?? "",
+  geminiApiKey: (process.env.GEMINI_API_KEY ?? "").trim(),
+  geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash",
 } as const;

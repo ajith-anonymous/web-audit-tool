@@ -35,6 +35,7 @@ const dispatcher = env.worker.enabled
           browserProxy: env.worker.browserProxy,
           pageSpeedApiKey: env.pageSpeedApiKey,
           geminiApiKey: env.geminiApiKey,
+          geminiModel: env.geminiModel,
         },
       },
       env.worker.concurrency,
