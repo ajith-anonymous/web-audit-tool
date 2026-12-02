@@ -78,7 +78,7 @@ Chromium needs memory. **Starter (512 MB)** runs one audit at a time (`WORKER_CO
 
 ## 3. Netlify (frontend)
 
-1. Netlify → **Add new site → Import from Git** → this repo. Leave base directory empty; `netlify.toml` sets the build command and publish folder.
+1. Netlify → **Add new site → Import from Git** → this repo. Base directory: leave empty (or `apps/web`; both work). Leave build command / publish directory empty in the UI so the repo's `netlify.toml` is used.
 2. **Site configuration → Environment variables → Add**: `VITE_API_BASE_URL` = `https://<your-service>.onrender.com`, with **"Same value for all deploy contexts"** so pull-request Deploy Previews get it too.
 3. **Deploys → Trigger deploy → Clear cache and deploy site**. (`VITE_` values are baked in at build time, so redeploy after changing it.)
 
