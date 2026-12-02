@@ -96,6 +96,34 @@ describe("analyzeWithGemini", () => {
   it("returns a safe error for provider failures without exposing response bodies", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("secret provider response", { status: 403 })));
 
-    await expect(analyzeWithGemini("test-key", "gemini-3.6-flash", input)).rejects.toThrow("Gemini API returned HTTP 403.");
+    const err = await analyzeWithGemini("test-key", "gemini-3.6-flash", input).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(/Gemini API returned HTTP 403/);
+    expect((err as Error).message).not.toContain("secret provider response");
+  });
+});
+
+describe("model fallback", () => {
+  it("retries with an available flash model when the configured model returns 404", async () => {
+    const analysis = { executiveSummary: "A grounded summary of the audit.", insights: [] };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/models/does-not-exist:generateContent")) return new Response("{}", { status: 404 });
+      if (url.includes("/models?pageSize")) {
+        return new Response(JSON.stringify({ models: [
+          { name: "models/gemini-9.0-flash-lite", supportedGenerationMethods: ["generateContent"] },
+          { name: "models/gemini-9.0-flash-preview", supportedGenerationMethods: ["generateContent"] },
+          { name: "models/gemini-8.5-flash", supportedGenerationMethods: ["generateContent"] },
+          { name: "models/embedding-001", supportedGenerationMethods: ["embedContent"] },
+        ] }));
+      }
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(analysis) }] } }] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(analyzeWithGemini("k", "does-not-exist", input)).resolves.toEqual(analysis);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toContain("/models/gemini-8.5-flash:generateContent");
+  });
+
+  it("explains a missing model when no alternative exists", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+    await expect(analyzeWithGemini("k", "nope", input)).rejects.toThrow(/was not found/);
   });
 });

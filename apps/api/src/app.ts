@@ -9,6 +9,8 @@ export interface AppDeps extends AuditRouteDeps {
   corsOrigins: readonly string[];
   trustProxy: number;
   healthCheck?: () => Promise<Record<string, boolean>>;
+  /** Configuration errors to report on /api/health (e.g. missing Firebase credentials). */
+  configProblems?: readonly string[];
 }
 
 export function createApp(deps: AppDeps) {
@@ -19,11 +21,19 @@ export function createApp(deps: AppDeps) {
   app.use("/api", cors(deps.corsOrigins));
   app.use(express.json({ limit: "4kb" }));
 
+  // Liveness for the hosting platform: always 200 while the process is up.
+  app.get(["/api/healthz", "/healthz"], (_req, res) => void res.json({ ok: true }));
+  app.get("/", (_req, res) => void res.type("text/plain").send("Website Audit API is running. Check /api/health for configuration status."));
+
+  // Readiness: can we actually reach Firestore and Storage, and is the configuration complete?
   app.get("/api/health", async (_req, res) => {
-    if (!deps.healthCheck) return void res.json({ ok: true });
+    const problems = [...(deps.configProblems ?? [])];
+    if (!deps.healthCheck) return void res.status(problems.length ? 503 : 200).json({ ok: problems.length === 0, problems });
     const checks = await deps.healthCheck().catch(() => ({ firestore: false, storage: false }));
-    const ok = Object.values(checks).every(Boolean);
-    res.status(ok ? 200 : 503).json({ ok, checks });
+    if (!checks.firestore && problems.length === 0) problems.push("Firestore is unreachable: check the service account, that the Firestore database exists, and FIREBASE_PROJECT_ID.");
+    if (!checks.storage && problems.length === 0) problems.push("Cloud Storage is unreachable: check that Storage is enabled and FIREBASE_STORAGE_BUCKET matches the bucket name in the Firebase console.");
+    const ok = Object.values(checks).every(Boolean) && problems.length === 0;
+    res.status(ok ? 200 : 503).json({ ok, checks, problems });
   });
 
   app.use("/api/audits", auditsRouter(deps));

@@ -1,12 +1,30 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
 // In development the UI proxies /api to the Express server so the browser only
 // ever talks to one origin. No secrets are bundled into the frontend.
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    port: 5173,
-    proxy: { "/api": { target: process.env.API_PROXY_TARGET ?? "http://localhost:8787", changeOrigin: false } },
-  },
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const apiBase = (env.VITE_API_BASE_URL ?? "").trim();
+
+  // On Netlify (or any CI) the frontend and API live on different domains, so the API address must be baked in.
+  // Fail the build with a clear message instead of publishing a site that can't reach the API.
+  if (command === "build" && (process.env.NETLIFY || process.env.CI) && env.VITE_PREVIEW_MODE !== "1") {
+    if (!apiBase) {
+      throw new Error(
+        "VITE_API_BASE_URL is not set. In Netlify: Site configuration → Environment variables → add VITE_API_BASE_URL = https://<your-render-service>.onrender.com, then redeploy.",
+      );
+    }
+    if (!/^https:\/\//i.test(apiBase)) {
+      throw new Error(`VITE_API_BASE_URL must start with https:// (got "${apiBase}").`);
+    }
+  }
+
+  return {
+    plugins: [react()],
+    server: {
+      port: 5173,
+      proxy: { "/api": { target: process.env.API_PROXY_TARGET ?? "http://localhost:8787", changeOrigin: false } },
+    },
+  };
 });

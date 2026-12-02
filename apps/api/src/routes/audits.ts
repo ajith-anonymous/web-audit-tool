@@ -88,7 +88,7 @@ export function auditsRouter(deps: AuditRouteDeps) {
     if (!buf) throw new AppError(404, "not_found", "Screenshot not found.");
     res.setHeader("Content-Type", "image/png");
     res.setHeader("Cache-Control", "private, max-age=3600");
-    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin"); // the report UI may be on another domain (e.g. Netlify)
     res.send(buf);
   });
 
@@ -99,6 +99,7 @@ export function auditsRouter(deps: AuditRouteDeps) {
     const buf = await readObject(found.reportPath);
     if (!buf) throw new AppError(404, "not_found", "PDF report not found.");
     res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Content-Disposition", `attachment; filename="website-audit-${found.view.hostname}.pdf"`);
     res.setHeader("Cache-Control", "private, max-age=3600");
     res.send(buf);

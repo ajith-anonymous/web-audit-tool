@@ -7,7 +7,12 @@ export interface ReportResponse {
   pdfAvailable: boolean;
 }
 
-const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+/**
+ * Where the API lives. Empty = same origin (local dev via the Vite proxy).
+ * Common mistakes are tolerated: trailing slashes and a trailing "/api" are removed.
+ */
+export const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "").trim().replace(/\/+$/, "").replace(/\/api$/i, "");
+const BASE = API_BASE;
 
 export class ApiError extends Error {
   constructor(
@@ -19,12 +24,33 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = 100_000): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
-  } catch {
-    throw new ApiError(0, "network", "We couldn't reach the audit service. Check your connection and try again.");
+    res = await fetch(`${BASE}${path}`, {
+      ...init,
+      // Only send a JSON content type when there is a body, so plain GETs don't need a CORS preflight.
+      headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers },
+      signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if ((e as Error).name === "AbortError" && init?.signal?.aborted) throw e;
+    throw new ApiError(
+      0,
+      "network",
+      "We couldn't reach the audit service. It may be starting up or blocked by its CORS settings; please try again in a minute.",
+    );
+  }
+  const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
+  if (!isJson) {
+    // Typically the frontend host answered with its own index.html: the API address isn't configured.
+    throw new ApiError(
+      res.status,
+      "bad_api_url",
+      res.status === 502 || res.status === 503
+        ? "The audit server is starting up. Please try again in a minute."
+        : "The website is not connected to the audit API (it received a web page instead of API data). Set VITE_API_BASE_URL to the backend URL and redeploy.",
+    );
   }
   const body = await res.json().catch(() => null);
   if (!res.ok) {
@@ -32,6 +58,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, err?.code ?? "unknown", err?.message ?? `Request failed (${res.status}).`);
   }
   return body as T;
+}
+
+/** Fire-and-forget request that wakes a sleeping backend (e.g. Render free plan) while the visitor reads the page. */
+export function wakeBackend() {
+  fetch(`${BASE}/api/healthz`, { signal: AbortSignal.timeout(90_000) }).catch(() => {});
 }
 
 export const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === "1";

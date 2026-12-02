@@ -8,6 +8,7 @@ export function UrlForm() {
   const [touched, setTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
   const navigate = useNavigate();
   const inputId = useId();
   const errorId = useId();
@@ -23,12 +24,17 @@ export function UrlForm() {
     if (!result.ok || submitting) return;
     setSubmitting(true);
     setServerError(null);
+    // A sleeping backend (free hosting plans) can take ~1 minute to wake; tell the user instead of looking frozen.
+    const slowTimer = window.setTimeout(() => setSlow(true), 5000);
     try {
       const { id } = await api.createAudit(result.url);
       navigate(`/audits/${id}`);
     } catch (err) {
       setServerError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
       setSubmitting(false);
+    } finally {
+      window.clearTimeout(slowTimer);
+      setSlow(false);
     }
   }
 
@@ -72,7 +78,12 @@ export function UrlForm() {
         </button>
       </div>
       <p id={errorId} className="field-message" role={message ? "alert" : undefined}>
-        {message ?? <span className="muted">Works with or without https:// — e.g. yourstore.com</span>}
+        {message ??
+          (slow ? (
+            <span className="muted">Waking up the audit server… this can take up to a minute the first time.</span>
+          ) : (
+            <span className="muted">Works with or without https:// — e.g. yourstore.com</span>
+          ))}
       </p>
     </form>
   );

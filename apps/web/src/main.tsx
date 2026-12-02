@@ -1,7 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
-import { IS_PREVIEW } from "./lib/api";
+import { IS_PREVIEW, wakeBackend } from "./lib/api";
+
+if (!IS_PREVIEW) wakeBackend();
 import { App } from "./App";
 import "./styles/global.css";
 
