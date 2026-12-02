@@ -9,15 +9,17 @@ export default defineConfig(({ command, mode }) => {
 
   // On Netlify (or any CI) the frontend and API live on different domains, so the API address must be baked in.
   // Fail the build with a clear message instead of publishing a site that can't reach the API.
+  // Production deploys fail loudly; Netlify deploy previews / branch deploys (CONTEXT != "production")
+  // only warn, because env vars are often scoped to Production only. The site then shows a banner.
   if (command === "build" && (process.env.NETLIFY || process.env.CI) && env.VITE_PREVIEW_MODE !== "1") {
-    if (!apiBase) {
-      throw new Error(
-        "VITE_API_BASE_URL is not set. In Netlify: Site configuration → Environment variables → add VITE_API_BASE_URL = https://<your-render-service>.onrender.com, then redeploy.",
-      );
-    }
-    if (!/^https:\/\//i.test(apiBase)) {
-      throw new Error(`VITE_API_BASE_URL must start with https:// (got "${apiBase}").`);
-    }
+    const strict = !process.env.CONTEXT || process.env.CONTEXT === "production";
+    const problem = !apiBase
+      ? "VITE_API_BASE_URL is not set. In Netlify: Site configuration → Environment variables → add VITE_API_BASE_URL = https://<your-render-service>.onrender.com (scope: all deploy contexts), then redeploy."
+      : !/^https:\/\//i.test(apiBase)
+        ? `VITE_API_BASE_URL must start with https:// (got "${apiBase}").`
+        : null;
+    if (problem && strict) throw new Error(problem);
+    if (problem) console.warn(`\n⚠ ${problem}\n  This ${process.env.CONTEXT} build will show a "not connected" banner.\n`);
   }
 
   return {

@@ -79,10 +79,10 @@ Chromium needs memory. **Starter (512 MB)** runs one audit at a time (`WORKER_CO
 ## 3. Netlify (frontend)
 
 1. Netlify → **Add new site → Import from Git** → this repo. Leave base directory empty; `netlify.toml` sets the build command and publish folder.
-2. **Site configuration → Environment variables → Add**: `VITE_API_BASE_URL` = `https://<your-service>.onrender.com`
+2. **Site configuration → Environment variables → Add**: `VITE_API_BASE_URL` = `https://<your-service>.onrender.com`, with **"Same value for all deploy contexts"** so pull-request Deploy Previews get it too.
 3. **Deploys → Trigger deploy → Clear cache and deploy site**. (`VITE_` values are baked in at build time, so redeploy after changing it.)
 
-If the variable is missing, the build now **fails on purpose** with a message telling you to set it, so you never publish a site that can't reach the API.
+If the variable is missing, the **production** build fails on purpose with a message telling you to set it, so you never publish a site that can't reach the API. Deploy Previews still build but show a "not connected to the audit API" banner.
 
 ---
 
