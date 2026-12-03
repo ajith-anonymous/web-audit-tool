@@ -11,7 +11,8 @@ export default defineConfig(({ command, mode }) => {
   // Fail the build with a clear message instead of publishing a site that can't reach the API.
   // Production deploys fail loudly; Netlify deploy previews / branch deploys (CONTEXT != "production")
   // only warn, because env vars are often scoped to Production only. The site then shows a banner.
-  if (command === "build" && (process.env.NETLIFY || process.env.CI) && env.VITE_PREVIEW_MODE !== "1") {
+  // VITE_SAME_ORIGIN=1: the API serves this site itself (single Render service), so no API URL is needed.
+  if (command === "build" && (process.env.NETLIFY || process.env.CI) && env.VITE_PREVIEW_MODE !== "1" && env.VITE_SAME_ORIGIN !== "1") {
     const strict = !process.env.CONTEXT || process.env.CONTEXT === "production";
     const problem = !apiBase
       ? "VITE_API_BASE_URL is not set. In Netlify: Site configuration → Environment variables → add VITE_API_BASE_URL = https://<your-render-service>.onrender.com (scope: all deploy contexts), then redeploy."

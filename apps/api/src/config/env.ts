@@ -143,6 +143,8 @@ export const env = {
     browserProxy: process.env.CRAWLER_PROXY ?? "",
   },
   pageSpeedApiKey: process.env.PAGESPEED_API_KEY ?? "",
+  /** Built frontend to serve from the same origin (Docker image puts it at apps/web/dist). Empty string disables. */
+  webDistDir: process.env.WEB_DIST_DIR !== undefined ? process.env.WEB_DIST_DIR.trim() || null : resolve(process.cwd(), "../web/dist"),
   geminiApiKey: (process.env.GEMINI_API_KEY ?? "").trim(),
   geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash",
 } as const;

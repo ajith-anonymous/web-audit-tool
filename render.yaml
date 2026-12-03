@@ -1,8 +1,9 @@
 # Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# One service runs everything: the website, the API and the Playwright audit worker, on one URL.
 # After the first deploy, open the service's Environment tab and fill in the values marked sync: false.
 services:
   - type: web
-    name: web-audit-api
+    name: web-audit
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: starter            # free works, but sleeps when idle and has only 512 MB for Chromium
@@ -15,19 +16,18 @@ services:
         value: "1"
       - key: IP_HASH_SALT
         generateValue: true
-      # Paste the whole Firebase service-account JSON file contents here (Firebase console →
+      # REQUIRED: paste the whole Firebase service-account JSON file contents here (Firebase console →
       # Project settings → Service accounts → Generate new private key).
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
-      # Optional: derived from the service account / project if left empty.
-      - key: FIREBASE_PROJECT_ID
-        sync: false
+      # Optional: only if your Storage bucket is <project>.appspot.com (default: <project>.firebasestorage.app).
       - key: FIREBASE_STORAGE_BUCKET
         sync: false
-      # Your Netlify site, e.g. https://web-audit.netlify.app,https://*--web-audit.netlify.app
-      - key: CORS_ORIGINS
-        sync: false
+      # Optional: Lighthouse scores and the Gemini AI summary.
       - key: PAGESPEED_API_KEY
         sync: false
       - key: GEMINI_API_KEY
+        sync: false
+      # Only needed if you ALSO host the website elsewhere (e.g. Netlify): that site's URL(s).
+      - key: CORS_ORIGINS
         sync: false

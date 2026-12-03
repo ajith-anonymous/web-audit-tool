@@ -86,6 +86,7 @@ The response should be `{"ok":true,"checks":{"firestore":true,"storage":true}}`.
 
 Step-by-step guide: **[DEPLOY.md](DEPLOY.md)**. In short:
 
+- **Easiest: one Render service.** The Docker image includes the website, so the Render URL *is* the app. Set only `FIREBASE_SERVICE_ACCOUNT_JSON`.
 - **Backend on Render:** Docker service from this repo (`render.yaml` blueprint included). Set `FIREBASE_SERVICE_ACCOUNT_JSON` (the service-account file's contents) and `CORS_ORIGINS` (your Netlify URL). Health check: `/api/healthz`; configuration status: `/api/health`.
 - **Frontend on Netlify:** `netlify.toml` is included. Set `VITE_API_BASE_URL` to the Render URL and redeploy.
 - The API can't run as a Netlify Function: audits drive a real Chromium for minutes at a time.

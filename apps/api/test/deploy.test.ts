@@ -71,3 +71,49 @@ describe("unconfigured deployment", () => {
     expect((await res.json()).error.code).toBe("not_configured");
   });
 });
+
+describe("single-service mode (API serves the website)", () => {
+  let base = "";
+  let close: () => void;
+  beforeAll(async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "web-"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><div id=root></div>");
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets", "app.js"), "console.log(1)");
+    const repo: AuditRepository = { create: async () => ({ id: "x", status: "queued" }), getPublic: async () => null };
+    const app = createApp({
+      repo, dispatcher: { dispatch: async () => {} }, validateUrl: validatePublicUrl, ipHashSalt: "t", retentionDays: 30,
+      createLimiter: createAuditLimiter(50), readLimiter: readLimiter(1000), corsOrigins: [], trustProxy: 0, webDistDir: dir,
+    });
+    const server = app.listen(0);
+    await new Promise((r) => server.once("listening", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    close = () => server.close();
+  });
+  afterAll(() => close());
+
+  it("serves index.html for the app's routes with a web CSP", async () => {
+    for (const path of ["/", "/audits/abc123/report"]) {
+      const res = await fetch(base + path);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('<div id=root>');
+      expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
+    }
+  });
+
+  it("serves hashed assets with long caching and 404s missing ones", async () => {
+    const ok = await fetch(`${base}/assets/app.js`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toContain("immutable");
+    expect((await fetch(`${base}/assets/missing.js`)).status).toBe(404);
+  });
+
+  it("keeps API routes as JSON (unknown API paths are JSON 404s, not the website)", async () => {
+    const res = await fetch(`${base}/api/nope`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+});

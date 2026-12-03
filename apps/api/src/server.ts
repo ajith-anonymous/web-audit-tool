@@ -76,6 +76,7 @@ const app = createApp({
   corsOrigins: env.corsOrigins,
   trustProxy: env.trustProxy,
   configProblems,
+  webDistDir: env.webDistDir,
   healthCheck: async () => {
     if (!db) return { firestore: false, storage: false };
     const firestoreDb = db;

@@ -11,6 +11,31 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
   next();
 }
 
+/**
+ * Headers for the website (HTML/JS/CSS) when the API also serves the frontend.
+ * Scripts and API calls are same-origin only; fonts come from Google Fonts; screenshots are same-origin images.
+ */
+export function webSecurityHeaders(_req: Request, res: Response, next: NextFunction) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com",
+      "img-src 'self' data: blob:",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join("; "),
+  );
+  next();
+}
+
 /** Turn "https://*--site.netlify.app" style patterns into matchers; plain entries match exactly. */
 export function originMatcher(allowed: readonly string[]) {
   const exact = new Set(allowed.filter((a) => !a.includes("*")));

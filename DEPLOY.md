@@ -1,4 +1,22 @@
-# Deploy: Firebase + Render (backend) + Netlify (frontend)
+# Deploy
+
+## Recommended: one Render service (website + API + worker on one URL)
+
+```
+Browser ──► Render: web-audit (website + API + Playwright worker) ──► Firebase (Firestore + Storage)
+```
+
+The Docker image builds the website and the API serves it from the same address, so there is **no Netlify, no CORS and no API URL to configure**. You need only:
+
+1. Firebase set up (section 1 below).
+2. Render: **New → Blueprint** → this repo → set **one** variable, `FIREBASE_SERVICE_ACCOUNT_JSON` (paste the key file's contents).
+3. Open `https://<your-service>.onrender.com`. That's the app. `https://<your-service>.onrender.com/api/health` shows the configuration status.
+
+Netlify is optional (section 3) if you prefer the website on a separate host.
+
+---
+
+## Alternative: Netlify (website) + Render (API)
 
 ```
 Browser ──► Netlify (React site) ──fetch──► Render (API + Playwright worker) ──► Firebase (Firestore + Storage)
@@ -8,7 +26,7 @@ The frontend and backend are on different domains, so you set **two values** tha
 
 | Where | Variable | Value |
 |---|---|---|
-| Netlify | `VITE_API_BASE_URL` | your Render URL, e.g. `https://web-audit-api.onrender.com` |
+| Netlify | `VITE_API_BASE_URL` | your Render URL, e.g. `https://web-audit.onrender.com` |
 | Render | `CORS_ORIGINS` | your Netlify URL, e.g. `https://web-audit.netlify.app` |
 
 Plus one secret on Render: the Firebase service account (`FIREBASE_SERVICE_ACCOUNT_JSON`).
@@ -37,13 +55,13 @@ Plus one secret on Render: the Firebase service account (`FIREBASE_SERVICE_ACCOU
 
 ### New service (easiest: Blueprint)
 
-1. Render Dashboard → **New → Blueprint** → choose this GitHub repo. Render reads `render.yaml` and creates **web-audit-api** (Docker).
+1. Render Dashboard → **New → Blueprint** → choose this GitHub repo. Render reads `render.yaml` and creates **web-audit** (Docker).
 2. When asked for the environment values (or later under the service's **Environment** tab), set:
 
 | Key | Value |
 |---|---|
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | open the downloaded JSON file, copy **everything**, paste |
-| `CORS_ORIGINS` | `https://<your-site>.netlify.app,https://*--<your-site>.netlify.app` (the second entry allows deploy previews) |
+| `CORS_ORIGINS` | only with a separate Netlify site: `https://<your-site>.netlify.app,https://*--<your-site>.netlify.app` |
 | `FIREBASE_STORAGE_BUCKET` | only if your bucket is `*.appspot.com` (default assumed: `webrex-tool.firebasestorage.app`) |
 | `PAGESPEED_API_KEY` | optional, for Lighthouse scores |
 | `GEMINI_API_KEY` | optional, for the AI summary |
@@ -76,7 +94,7 @@ Chromium needs memory. **Starter (512 MB)** runs one audit at a time (`WORKER_CO
 
 ---
 
-## 3. Netlify (frontend)
+## 3. Netlify (optional: only if the website should live on Netlify)
 
 1. Netlify → **Add new site → Import from Git** → this repo. Base directory: leave empty (or `apps/web`; both work). Leave build command / publish directory empty in the UI so the repo's `netlify.toml` is used.
 2. **Site configuration → Environment variables → Add**: `VITE_API_BASE_URL` = `https://<your-service>.onrender.com`, with **"Same value for all deploy contexts"** so pull-request Deploy Previews get it too.

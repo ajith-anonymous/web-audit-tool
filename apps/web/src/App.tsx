@@ -4,7 +4,8 @@ import { Header } from "./components/Header";
 import { API_BASE, IS_PREVIEW } from "./lib/api";
 
 // A deployed site (not localhost) without an API address can't work; say so instead of failing on submit.
-const missingApi = !IS_PREVIEW && !API_BASE && !["localhost", "127.0.0.1"].includes(window.location.hostname);
+const missingApi =
+  !IS_PREVIEW && import.meta.env.VITE_SAME_ORIGIN !== "1" && !API_BASE && !["localhost", "127.0.0.1"].includes(window.location.hostname);
 import { AuditPage } from "./pages/AuditPage";
 import { HomePage } from "./pages/HomePage";
 import { ReportPage } from "./pages/ReportPage";
