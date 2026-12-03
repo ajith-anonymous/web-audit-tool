@@ -73,7 +73,20 @@ const httpApi = {
   getReport: (id: string) => request<ReportResponse>(`/api/audits/${encodeURIComponent(id)}/report`),
 };
 
-export const screenshotUrl = (id: string, name: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/screenshots/${encodeURIComponent(name)}`;
+/**
+ * Preview builds can ship one real, finished audit so the report page can be explored without a backend.
+ * The hosting page sets window.__WA_SAMPLE__ = { report: <GET /report response>, shots: { name: dataUri } }.
+ */
+interface SampleBundle {
+  report: ReportResponse;
+  shots: Record<string, string>;
+}
+export const SAMPLE_ID = "sample";
+export const previewSample = (): SampleBundle | null =>
+  IS_PREVIEW ? ((window as unknown as { __WA_SAMPLE__?: SampleBundle }).__WA_SAMPLE__ ?? null) : null;
+
+export const screenshotUrl = (id: string, name: string) =>
+  (id === SAMPLE_ID && previewSample()?.shots[name]) || `${BASE}/api/audits/${encodeURIComponent(id)}/screenshots/${encodeURIComponent(name)}`;
 export const pdfUrl = (id: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/report.pdf`;
 
 /**
@@ -104,7 +117,9 @@ const previewApi: typeof httpApi = {
     if (!a) throw new ApiError(404, "not_found", "Audit not found.");
     return a;
   },
-  async getReport() {
+  async getReport(id) {
+    const sample = previewSample();
+    if (id === SAMPLE_ID && sample) return { ...sample.report, pdfAvailable: false };
     throw new ApiError(409, "report_not_ready", "Reports need the backend, which isn't connected in this preview.");
   },
 };

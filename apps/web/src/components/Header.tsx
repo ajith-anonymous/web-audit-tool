@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { IS_PREVIEW } from "../lib/api";
+import { IS_PREVIEW, previewSample, SAMPLE_ID } from "../lib/api";
 
 export function Header() {
   const location = useLocation();
@@ -19,6 +19,12 @@ export function Header() {
     {IS_PREVIEW && (
       <div className="preview-banner" role="note">
         Preview: no backend is connected. URL checks run in your browser; audits are kept on this page only.
+        {previewSample() && (
+          <>
+            {" "}
+            <Link to={`/audits/${SAMPLE_ID}/report`}>See a real sample report →</Link>
+          </>
+        )}
       </div>
     )}
     <header className="site-header">
