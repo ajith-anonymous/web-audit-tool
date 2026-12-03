@@ -17,7 +17,8 @@ export async function launchBrowser(proxy: string): Promise<Browser> {
   return chromium.launch({
     headless: true,
     ...(proxy ? { proxy: { server: proxy } } : {}),
-    args: ["--disable-dev-shm-usage"],
+    // Small containers (e.g. Render 512 MB): avoid /dev/shm exhaustion and GPU/extension overhead.
+    args: ["--disable-dev-shm-usage", "--disable-gpu", "--disable-extensions", "--mute-audio"],
   });
 }
 
@@ -77,6 +78,8 @@ export async function installGuard(context: BrowserContext, root: string, resolv
     const req = route.request();
     const urlStr = req.url();
     if (urlStr.startsWith("data:") || urlStr.startsWith("blob:")) return route.continue();
+    // Video/audio files are never needed for the checks (video *elements* are still counted) and cost lots of memory.
+    if (req.resourceType() === "media") return route.abort("blockedbyclient");
     let url: URL;
     try {
       url = new URL(urlStr);

@@ -1,13 +1,23 @@
+# Frontend on Netlify. Required environment variable (Site configuration → Environment variables):
+#   VITE_API_BASE_URL = https://<your-render-service>.onrender.com
+# The build stops with a clear error if it is missing.
 [build]
-  command = "npm run build:shared && npm run build -w @website-audit/web"
+  command = "npm run build -w @website-audit/web"
   publish = "apps/web/dist"
 
 [build.environment]
   NODE_VERSION = "22"
   NPM_FLAGS = "--include=dev"
+  # The frontend never needs a browser binary.
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
 
+# Single-page app: every route serves index.html.
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

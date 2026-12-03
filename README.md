@@ -13,7 +13,7 @@ packages/shared  URL normalisation, audit types and stage list shared by both
 firebase/        Firestore and Storage security rules (deny-all for browsers)
 ```
 
-> **Running it locally?** Follow [SETUP.md](SETUP.md) for step-by-step commands.
+> **Running it locally?** Follow [SETUP.md](SETUP.md). **Deploying?** Follow [DEPLOY.md](DEPLOY.md).
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ Open http://localhost:5173.
 
 1. Create a Firebase project and enable **Cloud Firestore** (Native mode) and **Cloud Storage**.
 2. In Project settings, go to Service accounts and generate a new private key. Store the JSON **outside the repo**.
-3. In `apps/api/.env`, set `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET` and `GOOGLE_APPLICATION_CREDENTIALS` (absolute path to the JSON). Also set a long random `IP_HASH_SALT`.
+3. Copy `apps/api/.env.example` to `apps/api/.env` and set `GOOGLE_APPLICATION_CREDENTIALS` (absolute path to the JSON). Project ID and bucket are read from the key unless you set them.
 4. No Firebase keys are needed in the web app. Firebase Admin access is server-side only; use the backend's runtime service account.
 5. Deploy the locked-down rules:
 
@@ -82,16 +82,14 @@ curl localhost:8787/api/health
 
 The response should be `{"ok":true,"checks":{"firestore":true,"storage":true}}`.
 
-## Deploy to Netlify
+## Deploy (Render + Netlify + Firebase)
 
-The web app is a static React SPA and is configured in `netlify.toml`. The API cannot run as a Netlify Function: audits use a Playwright Chromium worker and can run for several minutes. Deploy the API as a persistent container service (for example Cloud Run) and deploy only the frontend to Netlify.
+Step-by-step guide: **[DEPLOY.md](DEPLOY.md)**. In short:
 
-1. Deploy the API container from this repository using the included `Dockerfile` (container port `8080`). Use a Cloud Run runtime service account with Firestore access (`roles/datastore.user`) and Storage access (`roles/storage.objectAdmin` on the audit bucket). Configure `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `CORS_ORIGINS` (your exact Netlify site origin, plus any custom domain), a strong random `IP_HASH_SALT`, and `TRUST_PROXY=1`. Set `NODE_ENV=production` and `WORKER_ENABLED=true`. For Cloud Run, use one minimum and maximum instance, always-allocated CPU, at least 2 GiB memory, and a 3600-second request timeout so the single-process worker queue keeps running.
-2. Set optional `GEMINI_API_KEY` and `PAGESPEED_API_KEY` on the API service only. Store them as Cloud Run secrets (or the equivalent secret manager for your host), never in Netlify or any `VITE_*` variable. The Firebase web SDK has been removed; the browser has no Firebase or AI API keys.
-3. In Netlify, connect this repository with the base directory left at the repository root. The build and publish settings are read from `netlify.toml`. Add the environment variable `VITE_API_BASE_URL` with the API's HTTPS origin (for example `https://your-api-service.run.app`, without a trailing slash), then trigger a new deploy. This value is an API address, not a secret.
-4. Check `https://your-api-service.run.app/api/health` returns healthy Firestore and Storage checks, then open the Netlify site and submit a test URL.
-
-Keep the API service at one instance unless the in-memory worker queue is moved to a shared queue. Do not commit `.env` files or service-account JSON; use local ignored `.env` files only for development and provider-managed secrets in production.
+- **Easiest: one Render service.** The Docker image includes the website, so the Render URL *is* the app. Set only `FIREBASE_SERVICE_ACCOUNT_JSON`.
+- **Backend on Render:** Docker service from this repo (`render.yaml` blueprint included). Set `FIREBASE_SERVICE_ACCOUNT_JSON` (the service-account file's contents) and `CORS_ORIGINS` (your Netlify URL). Health check: `/api/healthz`; configuration status: `/api/health`.
+- **Frontend on Netlify:** `netlify.toml` is included. Set `VITE_API_BASE_URL` to the Render URL and redeploy.
+- The API can't run as a Netlify Function: audits drive a real Chromium for minutes at a time.
 
 ## How an audit works
 

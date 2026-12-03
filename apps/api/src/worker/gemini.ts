@@ -44,11 +44,45 @@ export class GeminiAnalysisError extends Error {
   }
 }
 
+/** Ask the API which models this key can use and pick a current "flash" model that supports generateContent. */
+export async function pickAvailableModel(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  try {
+    const res = await fetchImpl(`${API_URL}?pageSize=200`, { headers: { "x-goog-api-key": apiKey.trim() }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { models?: { name?: string; supportedGenerationMethods?: string[] }[] };
+    const names = (body.models ?? [])
+      .filter((m) => m.name && m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => m.name!.replace(/^models\//, ""))
+      .filter((n) => /flash/i.test(n) && !/(lite|image|tts|audio|live|thinking|exp)/i.test(n));
+    // Prefer stable (non-preview) names, then the highest version number.
+    const version = (n: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(n)?.[1] ?? 0);
+    names.sort((a, b) => Number(/preview/.test(a)) - Number(/preview/.test(b)) || version(b) - version(a));
+    return names[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function analyzeWithGemini(
   apiKey: string,
   model: string,
   input: GeminiAnalysisInput,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<GeminiAnalysis> {
+  try {
+    return await analyzeOnce(apiKey, model, input, fetchImpl);
+  } catch (err) {
+    // A retired or mistyped model name returns 404: fall back to a model the key can actually use.
+    if (err instanceof GeminiAnalysisError && /HTTP 404/.test(err.message)) {
+      const alt = await pickAvailableModel(apiKey, fetchImpl);
+      if (alt && alt !== model) return analyzeOnce(apiKey, alt, input, fetchImpl);
+      throw new GeminiAnalysisError(`Gemini model "${model}" was not found and no alternative model is available to this API key.`);
+    }
+    throw err;
+  }
+}
+
+async function analyzeOnce(apiKey: string, model: string, input: GeminiAnalysisInput, fetchImpl: typeof fetch): Promise<GeminiAnalysis> {
   const findings = [...input.findings]
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
     .slice(0, MAX_FINDINGS);
@@ -84,7 +118,7 @@ export async function analyzeWithGemini(
   try {
     let response: Response;
     try {
-      response = await fetch(`${API_URL}/${encodeURIComponent(model)}:generateContent`, {
+      response = await fetchImpl(`${API_URL}/${encodeURIComponent(model)}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": apiKey.trim() },
         signal: controller.signal,
@@ -106,7 +140,10 @@ export async function analyzeWithGemini(
       throw new GeminiAnalysisError(controller.signal.aborted ? "Gemini analysis timed out." : "Could not connect to the Gemini API.");
     }
 
-    if (!response.ok) throw new GeminiAnalysisError(`Gemini API returned HTTP ${response.status}.`);
+    if (!response.ok) {
+      const hint = response.status === 400 || response.status === 403 ? " Check that GEMINI_API_KEY is valid." : response.status === 429 ? " Quota exceeded." : "";
+      throw new GeminiAnalysisError(`Gemini API returned HTTP ${response.status} for model "${model}".${hint}`);
+    }
 
     let payload: unknown;
     try {

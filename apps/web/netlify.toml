@@ -1,0 +1,21 @@
+# Used only when the Netlify site's "Base directory" is set to apps/web.
+# (With an empty base directory, the repository-root netlify.toml is used instead.)
+# Required environment variable: VITE_API_BASE_URL = https://<your-render-service>.onrender.com
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NPM_FLAGS = "--include=dev"
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

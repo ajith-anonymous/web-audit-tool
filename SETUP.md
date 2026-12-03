@@ -79,13 +79,19 @@ The answer should be `{"ok":true,"checks":{"firestore":true,"storage":true}}`.
 
 ### 3.2 Point the backend at the key
 
-Open `apps/api/.env` and set the path (forward slashes work on Windows too):
+If `apps/api/.env` doesn't exist yet (fresh clone from GitHub), create it from the template first:
+
+```bash
+cp apps/api/.env.example apps/api/.env
+```
+
+(On Windows Command Prompt: `copy apps\api\.env.example apps\api\.env`.) Then open `apps/api/.env` and set the path (forward slashes work on Windows too):
 
 ```
 GOOGLE_APPLICATION_CREDENTIALS=C:/keys/webrex-tool-sa.json
 ```
 
-`FIREBASE_PROJECT_ID=webrex-tool` and `FIREBASE_STORAGE_BUCKET=webrex-tool.firebasestorage.app` are already filled in. Make sure the two `*_EMULATOR_HOST` lines stay commented out.
+The project ID and bucket are read from the key automatically (set `FIREBASE_STORAGE_BUCKET` only if your bucket is `*.appspot.com`). Make sure the two `*_EMULATOR_HOST` lines stay commented out.
 
 ### 3.3 Deploy the security rules (locks the database and bucket to the backend only)
 
@@ -130,7 +136,7 @@ Optional: in Google Cloud Console → Firestore → **Time-to-live**, add a poli
 | Firebase **web** config (apiKey, appId…) | Not used | The frontend has no Firebase SDK and needs no Firebase keys. |
 | Firebase **service-account JSON** | path in `apps/api/.env` → `GOOGLE_APPLICATION_CREDENTIALS` | **Yes for local Mode B.** In production, prefer the backend host's attached service account. |
 | PageSpeed Insights API key | `apps/api/.env` → `PAGESPEED_API_KEY` | Recommended. Without it Google allows only a small shared quota, and Lighthouse scores may show "—". Create in Google Cloud Console → APIs & Services → enable "PageSpeed Insights API" → Credentials → API key. |
-| Gemini API key | `apps/api/.env` → `GEMINI_API_KEY` | Optional. Adds an AI-generated executive summary and evidence-linked insights to reports. Uses `gemini-3.6-flash` by default; override with `GEMINI_MODEL`. https://aistudio.google.com/apikey |
+| Gemini API key | `apps/api/.env` → `GEMINI_API_KEY` | Optional. Adds an AI-generated executive summary and evidence-linked insights to reports. Uses `gemini-3.6-flash` by default (override with `GEMINI_MODEL`); if that model isn't available to your key, a current Flash model is chosen automatically. https://aistudio.google.com/apikey |
 
 Do not put Firebase, Gemini, or PageSpeed keys in `apps/web/.env` or any `VITE_*` variable. Vite embeds `VITE_*` values in the public frontend build.
 

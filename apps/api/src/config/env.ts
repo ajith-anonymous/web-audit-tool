@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // Load apps/api/.env if present (Node >= 20.12 has a built-in loader, no dotenv needed).
@@ -26,10 +27,73 @@ function list(name: string): string[] {
     .filter(Boolean);
 }
 
-const nodeEnv = process.env.NODE_ENV ?? "development";
-const ipHashSalt = process.env.IP_HASH_SALT ?? "";
-if (nodeEnv === "production" && (ipHashSalt.length < 16 || ipHashSalt.startsWith("change-me"))) {
-  throw new Error("IP_HASH_SALT must be set to a long random value in production");
+/** Problems that stop audits from working. The server still starts and reports them on /api/health. */
+export const configProblems: string[] = [];
+
+const nodeEnvEarly = process.env.NODE_ENV ?? "development";
+
+interface ServiceAccount {
+  project_id?: string;
+  client_email?: string;
+  private_key?: string;
+  [k: string]: unknown;
+}
+
+/**
+ * Find the Firebase service account. Accepted, in order:
+ *  - FIREBASE_SERVICE_ACCOUNT_JSON: the JSON file's contents pasted as one env var (easiest on Render)
+ *  - FIREBASE_SERVICE_ACCOUNT_BASE64: the same, base64-encoded
+ *  - GOOGLE_APPLICATION_CREDENTIALS: path to the JSON file
+ *  - a Render "Secret File" named firebase-service-account.json or service-account.json (/etc/secrets/…)
+ */
+function loadServiceAccount(): { account: ServiceAccount | null; source: string | null } {
+  const parse = (raw: string, source: string) => {
+    try {
+      const j = JSON.parse(raw) as ServiceAccount;
+      if (typeof j.private_key === "string") j.private_key = j.private_key.replace(/\\n/g, "\n"); // pasted keys often have literal \n
+      if (!j.client_email || !j.private_key) throw new Error("missing client_email/private_key");
+      return { account: j, source };
+    } catch (err) {
+      configProblems.push(`${source} is not a valid Firebase service-account JSON (${(err as Error).message}).`);
+      return { account: null, source };
+    }
+  };
+  const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (json) return parse(json, "FIREBASE_SERVICE_ACCOUNT_JSON");
+  const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim();
+  if (b64) return parse(Buffer.from(b64, "base64").toString("utf8"), "FIREBASE_SERVICE_ACCOUNT_BASE64");
+  const file =
+    process.env.GOOGLE_APPLICATION_CREDENTIALS ??
+    ["/etc/secrets/firebase-service-account.json", "/etc/secrets/service-account.json"].find((f) => existsSync(f));
+  if (file) {
+    if (!existsSync(file)) {
+      configProblems.push(`GOOGLE_APPLICATION_CREDENTIALS points to ${file}, which does not exist.`);
+      return { account: null, source: file };
+    }
+    return parse(readFileSync(file, "utf8"), file);
+  }
+  return { account: null, source: null };
+}
+
+const nodeEnv = nodeEnvEarly;
+let ipHashSalt = process.env.IP_HASH_SALT?.trim() ?? "";
+if (ipHashSalt.length < 16 || ipHashSalt.startsWith("change-me")) {
+  if (nodeEnv === "production") {
+    // Not fatal: a random salt only means IP hashes differ after each restart.
+    console.warn("[config] IP_HASH_SALT is not set (or too short); using a random salt for this run.");
+  }
+  ipHashSalt = randomBytes(24).toString("hex");
+}
+
+const usingEmulators = Boolean(process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_STORAGE_EMULATOR_HOST);
+const sa = usingEmulators ? { account: null, source: null } : loadServiceAccount();
+const projectId = (process.env.FIREBASE_PROJECT_ID ?? process.env.GCLOUD_PROJECT ?? sa.account?.project_id ?? "").trim();
+const storageBucket = (process.env.FIREBASE_STORAGE_BUCKET ?? (projectId ? `${projectId}.firebasestorage.app` : "")).trim().replace(/^gs:\/\//, "");
+if (!usingEmulators) {
+  if (!sa.account && !sa.source && !process.env.K_SERVICE) {
+    configProblems.push("No Firebase service account configured: set FIREBASE_SERVICE_ACCOUNT_JSON (paste the key file's contents) or GOOGLE_APPLICATION_CREDENTIALS.");
+  }
+  if (!projectId) configProblems.push("FIREBASE_PROJECT_ID is not set and could not be read from the service account.");
 }
 
 // Development-only static DNS answers ("host=ip,host2=ip") for sandboxes without DNS.
@@ -49,14 +113,17 @@ export const env = {
   nodeEnv,
   isProduction: nodeEnv === "production",
   port: int("PORT", 8787),
-  corsOrigins: list("CORS_ORIGINS"),
-  trustProxy: int("TRUST_PROXY", 0),
-  ipHashSalt: ipHashSalt || "dev-only-salt",
+  // Origins are compared without trailing slashes; "*" patterns like https://*--site.netlify.app are allowed.
+  corsOrigins: list("CORS_ORIGINS").map((o) => o.replace(/\/+$/, "")),
+  // Render/Heroku-style hosts sit behind exactly one proxy; trust it so rate limits see the real client IP.
+  trustProxy: int("TRUST_PROXY", process.env.RENDER || process.env.K_SERVICE ? 1 : 0),
+  ipHashSalt,
   firebase: {
-    projectId: process.env.FIREBASE_PROJECT_ID ?? process.env.GCLOUD_PROJECT ?? "",
-    storageBucket: process.env.FIREBASE_STORAGE_BUCKET ?? "",
-    serviceAccountBase64: process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 ?? "",
-    usingEmulators: Boolean(process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_STORAGE_EMULATOR_HOST),
+    projectId,
+    storageBucket,
+    serviceAccount: sa.account,
+    credentialSource: sa.source,
+    usingEmulators,
   },
   rateLimit: {
     createPerHour: int("RATE_LIMIT_CREATE_PER_HOUR", 10),
@@ -76,6 +143,8 @@ export const env = {
     browserProxy: process.env.CRAWLER_PROXY ?? "",
   },
   pageSpeedApiKey: process.env.PAGESPEED_API_KEY ?? "",
+  /** Built frontend to serve from the same origin (Docker image puts it at apps/web/dist). Empty string disables. */
+  webDistDir: process.env.WEB_DIST_DIR !== undefined ? process.env.WEB_DIST_DIR.trim() || null : resolve(process.cwd(), "../web/dist"),
   geminiApiKey: (process.env.GEMINI_API_KEY ?? "").trim(),
   geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash",
 } as const;
