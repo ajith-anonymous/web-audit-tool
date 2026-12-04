@@ -6,9 +6,6 @@ dist/
 !.env.emulators
 *.log
 service-account*.json
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
-.firebase/
-coverage/
 .firebaserc
+ui-debug.log
+coverage/

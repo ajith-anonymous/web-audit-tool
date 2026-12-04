@@ -588,11 +588,11 @@ function cartChecks(c: Collector, e: AuditEvidence) {
     ev.inputs.some((i) => /qty|quantity/i.test(i.name + i.label) || i.type === "number") ||
     ev.ctas.some((x) => /^[+−-]$|increase|decrease|increment|decrement|plus|minus|quantity|qty/i.test(`${x.text} ${x.hint}`));
   if (qty) c.pass(RULES.cartQty, `Quantity controls present${e.cartPage.quantityChange === "updated" ? "; increasing quantity updated the totals" : ""}.`, ev.url);
-  else c.notVerified(RULES.cartQty, "No labelled quantity input or − / + buttons were identified. Icon-only controls without labels can't be identified reliably; check the cart screenshot.", ev.url);
+  else c.notVerified(RULES.cartQty, "No labelled quantity input or − / + buttons were identified. Icon-only controls without labels can't be identified reliably; review the cart controls manually.", ev.url);
 
   const rm = ev.ctas.find((x) => /\b(remove|delete)\b|trash|bin\b|close|cross|^[×✕x]$/i.test(`${x.text} ${x.hint}`)) ?? (ev.links.find((l) => /\/cart\/change.*quantity=0|remove/i.test(l.href)) ? { text: "remove link" } : null);
   if (rm) c.pass(RULES.cartRemove, `Remove control found (${quote(rm.text || "icon", 30)}).`, ev.url);
-  else c.notVerified(RULES.cartRemove, "No labelled Remove / Delete control was identified. Icon-only controls without labels can't be identified reliably; check the cart screenshot.", ev.url);
+  else c.notVerified(RULES.cartRemove, "No labelled Remove / Delete control was identified. Icon-only controls without labels can't be identified reliably; review the cart controls manually.", ev.url);
 
   const ship = textMatch(ev.text, /\b(free shipping|shipping|delivery charges?|delivery)\b/i);
   if (ship) c.pass(RULES.cartShipping, ship, ev.url);

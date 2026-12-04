@@ -9,15 +9,12 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --exclude 'test/**/*.integration.test.ts'",
-    "test:integration": "vitest run test/firebase.integration.test.ts",
-    "dev:emulators": "tsx watch --env-file=.env.emulators src/server.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@website-audit/shared": "0.1.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.2.1",
-    "firebase-admin": "^13.6.0",
     "playwright": "1.63.0"
   },
   "devDependencies": {

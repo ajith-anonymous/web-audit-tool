@@ -1,39 +1,41 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { FINDING_CATEGORIES, SEVERITIES, type CheckResult, type Finding, type FindingCategory, type Severity } from "@website-audit/shared";
-import { api, ApiError, pdfUrl, screenshotUrl, type ReportResponse } from "../lib/api";
+import { api, ApiError, type ReportResponse } from "../lib/api";
 
-const shotName = (path: string | null) => (path ? (path.split("/").pop() ?? "").replace(/\.png$/, "") : null);
 const fmtS = (ms: number | null | undefined) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} s`);
 const sevClass = (s: Severity) => `sev sev-${s.toLowerCase()}`;
-
-const CATEGORY_SHOTS: Partial<Record<FindingCategory, string[]>> = {
-  Homepage: ["homepage-mobile", "homepage-desktop"],
-  "Product Listing Page": ["collection-mobile", "collection-2-mobile"],
-  "Product Detail Page": ["product-mobile", "product-2-mobile", "product-3-mobile"],
-  Cart: ["add-to-cart-mobile", "cart-mobile"],
-  Checkout: ["checkout-mobile"],
-};
 
 export function ReportPage() {
   const { id = "" } = useParams();
   const [data, setData] = useState<ReportResponse | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [zoom, setZoom] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  async function downloadPdf() {
+    setDownloadingPdf(true);
+    setPdfError(null);
+    try {
+      await api.downloadPdf(id);
+    } catch (e) {
+      setPdfError(e instanceof Error ? e.message : "The PDF could not be generated.");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }
 
   useEffect(() => {
     api.getReport(id).then(setData, (e) => setError(e instanceof ApiError ? e : new ApiError(0, "unknown", "Could not load the report.")));
   }, [id]);
 
-  const available = useMemo(() => new Set((data?.report.pages ?? []).map((p) => p.screenshot).filter(Boolean) as string[]), [data]);
-
   if (error) {
     return (
       <div className="container narrow page-pad">
         <div className="card empty-state">
-          <h1>{error.status === 409 ? "Report not ready" : "Report unavailable"}</h1>
+          <h1>{error.status === 409 ? "Report not ready" : error.status === 404 ? "Session ended" : "Report unavailable"}</h1>
           <p>{error.message}</p>
-          <Link to={`/audits/${id}`} className="btn btn-primary">View audit progress</Link>
+          <Link to="/" className="btn btn-primary">Start a new audit</Link>
         </div>
       </div>
     );
@@ -44,9 +46,6 @@ export function ReportPage() {
   const psi = r.performance.pageSpeed;
   const lab = r.performance.lab[0];
   const checksBy = (cat: FindingCategory, status: CheckResult["status"]) => r.checks.filter((c) => c.category === cat && c.status === status);
-  // Screenshots captured by the crawler but not tied to a page summary (e.g. desktop, add-to-cart) are still offered if present.
-  const shots = (cat: FindingCategory) => (CATEGORY_SHOTS[cat] ?? []).filter((n) => available.has(n) || n === "homepage-desktop" || n === "add-to-cart-mobile");
-
   return (
     <div className="container page-pad report">
       <header className="report-head card">
@@ -59,13 +58,15 @@ export function ReportPage() {
             <span>Mobile 390×844</span>
             {r.platform && <span>{r.platform}</span>}
           </p>
+          <p className="muted small">Screenshots are not retained in this deployment; reports contain written findings and metrics.</p>
         </div>
         {data.pdfAvailable && (
-          <a className="btn btn-primary" href={pdfUrl(id)} download>
-            Download PDF
-          </a>
+          <button className="btn btn-primary" onClick={downloadPdf} disabled={downloadingPdf}>
+            {downloadingPdf ? "Preparing PDF…" : "Download PDF"}
+          </button>
         )}
       </header>
+      {pdfError && <p className="field-message" role="alert">{pdfError}</p>}
 
       <section className="report-section">
         <h2>Executive summary</h2>
@@ -176,17 +177,7 @@ export function ReportPage() {
           <section key={cat} className="report-section">
             <h2>{cat}</h2>
             <p className="muted small">{fs.length} finding{fs.length === 1 ? "" : "s"} · {passed.length} passed · {nv.length} not verified</p>
-            {shots(cat).length > 0 && (
-              <div className="shot-row">
-                {shots(cat).map((n) => (
-                  <button key={n} className="shot" onClick={() => setZoom(n)} aria-label={`Enlarge ${n} screenshot`}>
-                    <img src={screenshotUrl(id, n)} alt={`${n} screenshot`} loading="lazy" onError={(e) => ((e.currentTarget.parentElement as HTMLElement).hidden = true)} />
-                    <span>{n.replace(/-/g, " ")}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {fs.map((f) => <FindingCard key={f.id} f={f} onZoom={setZoom} />)}
+            {fs.map((f) => <FindingCard key={f.id} f={f} />)}
             {(passed.length > 0 || nv.length > 0) && (
               <details className="checks">
                 <summary>Passed and not-verified checks ({passed.length + nv.length})</summary>
@@ -218,18 +209,11 @@ export function ReportPage() {
         )}
       </section>
 
-      {zoom && (
-        <div className="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot" onClick={() => setZoom(null)}>
-          <img src={screenshotUrl(id, zoom)} alt={`${zoom} screenshot`} />
-          <button className="btn" onClick={() => setZoom(null)}>Close</button>
-        </div>
-      )}
     </div>
   );
 }
 
-function FindingCard({ f, onZoom }: { f: Finding; onZoom: (n: string) => void }) {
-  const shot = shotName(f.screenshotPath);
+function FindingCard({ f }: { f: Finding }) {
   return (
     <article className="finding card" id={f.id}>
       <header>
@@ -245,7 +229,6 @@ function FindingCard({ f, onZoom }: { f: Finding; onZoom: (n: string) => void })
         {f.pageUrl && <a href={f.pageUrl} target="_blank" rel="noopener noreferrer nofollow">{new URL(f.pageUrl).pathname || "/"}</a>}
         <span>Effort: {f.effort}</span>
         <span>Confidence: {f.confidence}</span>
-        {shot && <button className="link-btn" onClick={() => onZoom(shot)}>View screenshot</button>}
       </footer>
     </article>
   );

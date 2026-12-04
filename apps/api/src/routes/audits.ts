@@ -1,37 +1,47 @@
-import { createHash } from "node:crypto";
-import { Router, type Request } from "express";
+import express from "express";
+import { Router } from "express";
 import { AUDIT_ID_PATTERN, type CreateAuditResponse } from "@website-audit/shared";
 import { AppError } from "../lib/errors.js";
-import { isScreenshotName, readObject, storagePaths } from "../lib/storage.js";
 import { logger } from "../lib/logger.js";
 import type { AuditRepository } from "../services/auditRepository.js";
 import type { JobDispatcher } from "../services/jobDispatcher.js";
 import type { ValidateOptions, validatePublicUrl } from "../services/urlSafety.js";
 import type { RequestHandler } from "express";
+import { launchBrowser } from "../worker/browser.js";
+import { renderReportPdf, type ReportPdfInput } from "../worker/pdf.js";
 
 export interface AuditRouteDeps {
   repo: AuditRepository;
   dispatcher: JobDispatcher;
   validateUrl: typeof validatePublicUrl;
   validateOptions?: ValidateOptions;
-  ipHashSalt: string;
-  retentionDays: number;
   createLimiter: RequestHandler;
   readLimiter: RequestHandler;
-}
-
-function hashIp(req: Request, salt: string) {
-  return createHash("sha256").update(`${salt}:${req.ip ?? "unknown"}`).digest("hex").slice(0, 32);
+  renderPdf?: (input: ReportPdfInput) => Promise<Buffer>;
 }
 
 function requireAuditId(id: unknown): string {
-  // Reject malformed IDs before touching Firestore (also stops path tricks).
+  // Reject malformed IDs before repository access (also stops path tricks).
   if (typeof id !== "string" || !AUDIT_ID_PATTERN.test(id)) throw new AppError(404, "not_found", "Audit not found.");
   return id;
 }
 
+function requireSession(repo: AuditRepository, id: string, token: unknown) {
+  if (typeof token !== "string" || !repo.isSessionValid(id, token)) {
+    throw new AppError(404, "not_found", "This audit session has ended. Start a new audit.");
+  }
+}
+
 export function auditsRouter(deps: AuditRouteDeps) {
   const r = Router();
+  const createPdf = deps.renderPdf ?? (async (input: ReportPdfInput) => {
+    const browser = await launchBrowser("");
+    try {
+      return await renderReportPdf(browser, input);
+    } finally {
+      await browser.close().catch((err) => logger.warn("PDF browser close failed", { err }));
+    }
+  });
 
   r.post("/", deps.createLimiter, async (req, res) => {
     if (deps.dispatcher.hasCapacity && !deps.dispatcher.hasCapacity()) {
@@ -41,10 +51,6 @@ export function auditsRouter(deps: AuditRouteDeps) {
     const created = await deps.repo.create({
       websiteUrl: target.url,
       hostname: target.hostname,
-      resolvedAddresses: target.addresses,
-      requesterIpHash: hashIp(req, deps.ipHashSalt),
-      userAgent: req.get("user-agent")?.slice(0, 300) ?? null,
-      retentionDays: deps.retentionDays,
     });
     logger.info("audit created", { auditId: created.id, hostname: target.hostname });
 
@@ -55,12 +61,21 @@ export function auditsRouter(deps: AuditRouteDeps) {
       logger.error("audit dispatch failed", { auditId: created.id, err });
     }
 
-    const body: CreateAuditResponse = { id: created.id, status: created.status };
+    const body: CreateAuditResponse = { id: created.id, status: created.status, sessionToken: created.sessionToken };
     res.status(201).location(`/api/audits/${created.id}`).json(body);
+  });
+
+  r.post("/:id/session/end", express.urlencoded({ extended: false, limit: "1kb" }), (req, res) => {
+    const id = requireAuditId(req.params.id);
+    if (typeof req.body?.sessionToken !== "string" || !deps.repo.endSession(id, req.body.sessionToken)) {
+      throw new AppError(404, "not_found", "This audit session has ended.");
+    }
+    res.sendStatus(204);
   });
 
   r.get("/:id", deps.readLimiter, async (req, res) => {
     const id = requireAuditId(req.params.id);
+    requireSession(deps.repo, id, req.get("x-audit-session"));
     const audit = await deps.repo.getPublic(id);
     if (!audit) throw new AppError(404, "not_found", "Audit not found.");
     res.json(audit);
@@ -68,39 +83,33 @@ export function auditsRouter(deps: AuditRouteDeps) {
 
   r.get("/:id/report", deps.readLimiter, async (req, res) => {
     const id = requireAuditId(req.params.id);
-    if (!deps.repo.getReport) throw new AppError(501, "not_implemented", "Reports aren't available.");
+    requireSession(deps.repo, id, req.get("x-audit-session"));
     const found = await deps.repo.getReport(id);
     if (!found) throw new AppError(404, "not_found", "Audit not found.");
     if (found.view.status !== "completed" || !found.report) {
       throw new AppError(409, "report_not_ready", found.view.status === "failed" ? "This audit did not complete, so there is no report." : "The report isn't ready yet.");
     }
-    res.json({ audit: found.view, report: found.report, pdfAvailable: Boolean(found.reportPath) });
-  });
-
-  // Screenshots and the PDF are streamed through the API so the Storage bucket never needs to be public.
-  r.get("/:id/screenshots/:name", deps.readLimiter, async (req, res) => {
-    const id = requireAuditId(req.params.id);
-    const name = String(req.params.name).replace(/\.png$/, "");
-    if (!isScreenshotName(name)) throw new AppError(404, "not_found", "Screenshot not found.");
-    const audit = await deps.repo.getPublic(id);
-    if (!audit) throw new AppError(404, "not_found", "Screenshot not found.");
-    const buf = await readObject(storagePaths.screenshot(id, name));
-    if (!buf) throw new AppError(404, "not_found", "Screenshot not found.");
-    res.setHeader("Content-Type", "image/png");
-    res.setHeader("Cache-Control", "private, max-age=3600");
-    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-    res.send(buf);
+    res.json({ audit: found.view, report: found.report, pdfAvailable: true });
   });
 
   r.get("/:id/report.pdf", deps.readLimiter, async (req, res) => {
     const id = requireAuditId(req.params.id);
-    const found = deps.repo.getReport ? await deps.repo.getReport(id) : null;
-    if (!found?.reportPath) throw new AppError(404, "not_found", "PDF report not found.");
-    const buf = await readObject(found.reportPath);
-    if (!buf) throw new AppError(404, "not_found", "PDF report not found.");
+    requireSession(deps.repo, id, req.get("x-audit-session"));
+    const found = await deps.repo.getReport(id);
+    if (!found) throw new AppError(404, "not_found", "Audit not found.");
+    if (found.view.status !== "completed" || !found.report) {
+      throw new AppError(409, "report_not_ready", "The report isn't ready yet.");
+    }
+    const buf = await createPdf({
+      report: found.report,
+      websiteUrl: found.view.websiteUrl,
+      hostname: found.view.hostname,
+      websiteTitle: found.view.websiteTitle,
+      auditId: id,
+    });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="website-audit-${found.view.hostname}.pdf"`);
-    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("Cache-Control", "private, no-store");
     res.send(buf);
   });
 

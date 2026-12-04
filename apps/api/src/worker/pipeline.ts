@@ -15,11 +15,9 @@ import {
   type WebVitalsLab,
 } from "@website-audit/shared";
 import { logger } from "../lib/logger.js";
-import { storagePaths, uploadVerified, type ScreenshotName } from "../lib/storage.js";
 import type { WorkerRepository } from "../services/auditRepository.js";
 import type { Resolver } from "../services/urlSafety.js";
 import {
-  DESKTOP,
   MOBILE,
   NavigationError,
   attachDiagnostics,
@@ -38,7 +36,6 @@ import {
 import { CHECKOUT_CTA, runChecks, type AuditEvidence, type CapturedPage, type CartPageTest, type CartTest, type CheckoutTest } from "./checks.js";
 import { findCandidates, looksLikePdp, looksLikePlp, productLinksOn } from "./discover.js";
 import { collectEvidence, collectScrolledState, simulateFirstInteraction, type PageEvidence } from "./evidence.js";
-import { renderReportPdf, type ShotMap } from "./pdf.js";
 import { measureLab, runPageSpeed, VITALS_INIT_SCRIPT } from "./perf.js";
 import { PixelMonitor } from "./pixel.js";
 import { analyzeWithGemini, GeminiAnalysisError } from "./gemini.js";
@@ -114,7 +111,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
   const guardLog: GuardLog = { blocked: [], unsafeRedirects: [] };
   const pixel = new PixelMonitor();
   const pages: PageSummary[] = [];
-  const shots: ShotMap = {};
   const lab: WebVitalsLab[] = [];
   const failedSameSite: AuditEvidence["sameSiteFailedRequests"] = [];
   const pageErrorSamples: string[] = [];
@@ -165,7 +161,7 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
   let page: Page;
   let diag: PageDiagnostics;
 
-  const recordPage = (type: PageType, ev: PageEvidence | null, url: string, status: number | null, shot: ScreenshotName | null, notes: string[] = []) => {
+  const recordPage = (type: PageType, ev: PageEvidence | null, url: string, status: number | null, notes: string[] = []) => {
     for (const f of diag.failedRequests) {
       try {
         if (isSameSite(new URL(f.url).hostname, root) && failedSameSite.length < 40 && !failedSameSite.some((x) => x.url === f.url)) failedSameSite.push(f);
@@ -181,29 +177,12 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       metaDescription: ev?.metaDescription ?? null,
       h1: ev?.headings.find((h) => h.level === 1)?.text ?? null,
       httpStatus: status,
-      screenshot: shot && shots[shot] ? shot : null,
+      screenshot: null,
       consoleErrors: diag.consoleErrors.length,
       pageErrors: diag.pageErrors.length,
       failedRequests: diag.failedRequests.length,
       notes,
     });
-  };
-
-  /** Screenshot the viewport, upload (verified) and keep a JPEG copy for the PDF. Upload failure never fails the audit. */
-  const shoot = async (p: Page, name: ScreenshotName): Promise<string | null> => {
-    try {
-      const png = await p.screenshot({ type: "png", timeout: 15_000 });
-      const jpeg = await p.screenshot({ type: "jpeg", quality: 60, timeout: 15_000 });
-      const path = storagePaths.screenshot(auditId, name);
-      shots[name] = { jpeg, path: null };
-      await uploadVerified(path, png, "image/png");
-      shots[name]!.path = path;
-      return path;
-    } catch (err) {
-      logger.warn("screenshot/upload failed", { auditId, name, err });
-      limitations.push(`Screenshot ${name} could not be saved to storage.`);
-      return null;
-    }
   };
 
   const visit = async (url: string, interact = true) => {
@@ -255,7 +234,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
         await page.waitForTimeout(3500); // give pop-ups a chance to appear, as a real visitor would see them
         const before = await collectEvidence(page);
         if ((status && status >= 400) || BOT_WALL.test(before.title + " " + before.text.slice(0, 600))) {
-          await shoot(page, "homepage-mobile");
           throw new AuditFailure(
             status === 403 || status === 429 || BOT_WALL.test(before.title + before.text.slice(0, 600))
               ? { code: "blocked_by_site", message: `The website blocked our automated browser${status ? ` (HTTP ${status})` : ""}. We don't bypass bot protection, so this site can't be audited automatically.` }
@@ -265,7 +243,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
         if (before.text.length < 80 && before.links.length < 3) {
           throw new AuditFailure({ code: "empty_site", message: "The homepage loaded but has almost no content or links to analyse." });
         }
-        const shotPath = await shoot(page, "homepage-mobile");
         lab.push(await measureLab(page)); // before our own scrolling, which would otherwise add layout shifts
         await simulateFirstInteraction(page);
         await dismissOverlays(page);
@@ -275,25 +252,10 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
         const overflow = (await page.evaluate("document.documentElement.scrollWidth - window.innerWidth")) as number;
         websiteTitle = home.title || null;
         platform = home.platform;
-        evidence.home = { ev: home, screenshotPath: shotPath, scrolled, popups: before.fixedElements, horizontalOverflowPx: Math.max(0, overflow), pageErrors: diag.pageErrors.length };
-        recordPage("homepage", home, job.websiteUrl, status, "homepage-mobile");
+        evidence.home = { ev: home, screenshotPath: null, scrolled, popups: before.fixedElements, horizontalOverflowPx: Math.max(0, overflow), pageErrors: diag.pageErrors.length };
+        recordPage("homepage", home, job.websiteUrl, status);
         pixel.markVisited("homepage");
-        await stages.set("homepage", "running", "Homepage loaded; capturing desktop view…", { websiteTitle });
-
-        // Desktop screenshot (secondary configuration)
-        const desktop = await browser!.newContext({ ...DESKTOP, serviceWorkers: "block", acceptDownloads: false });
-        try {
-          await installGuard(desktop, root, resolver, guardLog);
-          const dp = await desktop.newPage();
-          await safeGoto(dp, home.url, config.navTimeoutMs, 0);
-          await dp.waitForTimeout(2500);
-          await shoot(dp, "homepage-desktop");
-        } catch (err) {
-          limitations.push("The desktop homepage screenshot could not be captured.");
-          logger.warn("desktop capture failed", { auditId, err });
-        } finally {
-          await desktop.close().catch(() => {});
-        }
+        await stages.set("homepage", "running", "Homepage analysed.", { websiteTitle });
         return `Loaded “${(websiteTitle ?? job.hostname).slice(0, 60)}”${platform ? ` (${platform})` : ""}.`;
       },
       { fatal: true },
@@ -313,7 +275,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
     const plpProducts: string[] = [];
     await stage("plp", async () => {
       pixel.setStep("collection");
-      const names: ScreenshotName[] = ["collection-mobile", "collection-2-mobile"];
       for (const url of cands.collections.slice(0, 6)) {
         if (evidence.plps.length >= 2 || Date.now() > deadline) break;
         let status: number | null = null;
@@ -324,15 +285,13 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
           continue;
         }
         await dismissOverlays(page);
-        const name = names[evidence.plps.length]!;
         const labBefore = lab.length < 2 ? await measureLab(page) : null;
         await scrollThrough(page);
         const ev = await collectEvidence(page);
         if (!looksLikePlp(ev, root)) continue;
-        const shot = await shoot(page, name);
-        evidence.plps.push({ ev, screenshotPath: shot });
+        evidence.plps.push({ ev, screenshotPath: null });
         if (labBefore) lab.push(labBefore);
-        recordPage("collection", ev, url, status, name);
+        recordPage("collection", ev, url, status);
         pixel.markVisited("collection");
         for (const p of productLinksOn(ev, root)) if (!plpProducts.includes(p)) plpProducts.push(p);
       }
@@ -346,7 +305,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
     // ---------------- PDPs ----------------
     await stage("pdp", async () => {
       pixel.setStep("product");
-      const names: ScreenshotName[] = ["product-mobile", "product-2-mobile", "product-3-mobile"];
       const queue = [...plpProducts.slice(0, 8), ...cands.products.filter((p) => !plpProducts.includes(p)).slice(0, 6)];
       for (const url of queue.slice(0, 7)) {
         if (evidence.pdps.length >= 3 || Date.now() > deadline) break;
@@ -360,15 +318,13 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
         await dismissOverlays(page);
         const ev = await collectEvidence(page);
         if (!looksLikePdp(ev)) continue;
-        const name = names[evidence.pdps.length]!;
-        const shot = await shoot(page, name);
         const labBefore = lab.length < 3 ? await measureLab(page) : null;
         const scrolled = await collectScrolledState(page);
         await scrollThrough(page); // load lazy sections (reviews, related products, UGC) before reading the page
         const full = await collectEvidence(page);
-        evidence.pdps.push({ ev: { ...full, firstScreenText: ev.firstScreenText }, screenshotPath: shot, scrolled });
+        evidence.pdps.push({ ev: { ...full, firstScreenText: ev.firstScreenText }, screenshotPath: null, scrolled });
         if (labBefore) lab.push(labBefore);
-        recordPage("product", full, url, status, name);
+        recordPage("product", full, url, status);
         pixel.markVisited("product");
       }
       if (evidence.pdps.length === 0) {
@@ -389,7 +345,6 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       }
       evidence.cartTest = await testAddToCart(page, pdp, config.navTimeoutMs, pixel, diag);
       if (evidence.cartTest.attempted) pixel.markVisited("add_to_cart");
-      if (evidence.cartTest.added) await shoot(page, "add-to-cart-mobile");
 
       pixel.setStep("cart");
       const cartUrl = cands.cart ?? (platform === "Shopify" ? `${origin}/cart` : null);
@@ -402,13 +357,12 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       const saysEmpty = /(your (cart|bag|basket) is (currently )?empty|(cart|bag) is empty|no items in (your )?(cart|bag)|nothing in (your )?(cart|bag))/i.test(ev.text);
       // Only inspect cart controls when we know there's something in the cart; otherwise every check would be a false positive.
       const empty = redirectedAway || (saysEmpty && !ev.ctas.some((c) => CHECKOUT_CTA.test(c.text))) || (evidence.cartTest.added !== true && !ev.ctas.some((c) => CHECKOUT_CTA.test(c.text)));
-      const shot = await shoot(page, "cart-mobile");
-      const cp: CartPageTest = { page: { ev, screenshotPath: shot }, quantityChange: "not_tested", emptyCart: empty };
+      const cp: CartPageTest = { page: { ev, screenshotPath: null }, quantityChange: "not_tested", emptyCart: empty };
       if (!empty) cp.quantityChange = await tryQuantityIncrease(page);
-      if (cp.quantityChange === "updated") cp.page = { ev: await collectEvidence(page), screenshotPath: shot };
+      if (cp.quantityChange === "updated") cp.page = { ev: await collectEvidence(page), screenshotPath: null };
       evidence.cartPage = cp;
       if (!empty) pixel.markVisited("cart");
-      recordPage("cart", ev, cartUrl, status, "cart-mobile", empty ? [redirectedAway ? `The cart URL redirected to ${finalPath.slice(0, 80)} (cart appears empty).` : "Cart was empty when inspected."] : []);
+      recordPage("cart", ev, cartUrl, status, empty ? [redirectedAway ? `The cart URL redirected to ${finalPath.slice(0, 80)} (cart appears empty).` : "Cart was empty when inspected."] : []);
       return `Add to Cart: ${describeAdd(evidence.cartTest)}. Cart ${empty ? "was empty" : "inspected"}.`;
     });
 
@@ -418,9 +372,7 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
       if (evidence.checkout.reached) {
         pixel.markVisited("checkout");
         await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => {});
-        const shot = await shoot(page, "checkout-mobile");
-        if (evidence.checkout.page) evidence.checkout.page.screenshotPath = shot;
-        recordPage("checkout", evidence.checkout.page?.ev ?? null, page.url(), null, "checkout-mobile", ["Inspected only. No details were entered and no order was placed."]);
+        recordPage("checkout", evidence.checkout.page?.ev ?? null, page.url(), null, ["Inspected only. No details were entered and no order was placed."]);
         return "Checkout entry page inspected (no details entered, no order placed).";
       }
       limitations.push(evidence.checkout.note ?? "Checkout could not be reached.");
@@ -499,20 +451,10 @@ export async function runAuditPipeline(auditId: string, deps: PipelineDeps): Pro
           checks,
           actionPlan: buildActionPlan(findings),
           ai,
-          limitations: [...new Set(limitations)],
+          limitations: [...new Set([...limitations, "Screenshots are not retained, so reports include text and metrics but no visual evidence images."])],
         };
-        let reportPath: string | null = null;
-        try {
-          const pdf = await renderReportPdf(browser!, { report, websiteUrl: job.websiteUrl, hostname: job.hostname, websiteTitle, auditId }, shots);
-          reportPath = storagePaths.report(auditId);
-          await uploadVerified(reportPath, pdf, "application/pdf");
-        } catch (err) {
-          logger.error("pdf generation/upload failed", { auditId, err });
-          reportPath = null;
-          report.limitations.push("The PDF could not be generated or saved; the online report is still available.");
-        }
-        await stages.set("report", "completed", `${findings.length} findings from ${checks.length} checks.`);
-        await repo.saveReport(auditId, report, reportPath, stages.list, websiteTitle);
+        await stages.set("report", "completed", `${findings.length} findings from ${checks.length} checks. PDF is generated when requested.`);
+        await repo.saveReport(auditId, report, stages.list, websiteTitle);
       },
       { fatal: true },
     );

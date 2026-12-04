@@ -27,7 +27,7 @@ export function AuditPage() {
       <div className="container narrow page-pad">
         <div className="card empty-state">
           <h1>Audit not found</h1>
-          <p>This audit link is invalid or has expired.</p>
+          <p>This audit session ended or the server restarted. Start a new audit.</p>
           <Link to="/" className="btn btn-primary">
             Start a new audit
           </Link>
@@ -79,8 +79,7 @@ export function AuditPage() {
 
         {audit.status === "queued" && (
           <div className="notice">
-            Your website passed validation and the audit is queued. Progress updates here as each step actually finishes, so you can
-            keep this page open or come back to this link later.
+            Your website passed validation and the audit is queued. Progress updates here as each step actually finishes. Keep this page open; refreshing or closing it ends this temporary session.
           </div>
         )}
         {audit.status === "failed" && audit.error && (

@@ -1,7 +1,7 @@
 const STEPS = [
   { title: "Enter your website URL", body: "Paste your store's address. No account needed." },
   { title: "Our browser engine analyses your website", body: "A real mobile browser visits your homepage, product listings, product pages, cart and checkout entry." },
-  { title: "Receive a detailed improvement report", body: "Prioritised findings with screenshots, impact and specific recommendations." },
+  { title: "Receive a detailed improvement report", body: "Prioritised findings with impact, metrics and specific recommendations." },
 ];
 
 export function HowItWorks() {

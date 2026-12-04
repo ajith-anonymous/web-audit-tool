@@ -59,6 +59,7 @@ export interface AuditPublicView {
 export interface CreateAuditResponse {
   id: string;
   status: AuditStatus;
+  sessionToken: string;
 }
 
 export interface ApiErrorBody {

@@ -6,6 +6,5 @@ node_modules
 !.env.example
 !.env.emulators
 .git
-.firebase
 coverage
 *.log

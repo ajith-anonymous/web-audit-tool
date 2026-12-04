@@ -8,7 +8,6 @@ import { auditsRouter, type AuditRouteDeps } from "./routes/audits.js";
 export interface AppDeps extends AuditRouteDeps {
   corsOrigins: readonly string[];
   trustProxy: number;
-  healthCheck?: () => Promise<Record<string, boolean>>;
 }
 
 export function createApp(deps: AppDeps) {
@@ -19,12 +18,7 @@ export function createApp(deps: AppDeps) {
   app.use("/api", cors(deps.corsOrigins));
   app.use(express.json({ limit: "4kb" }));
 
-  app.get("/api/health", async (_req, res) => {
-    if (!deps.healthCheck) return void res.json({ ok: true });
-    const checks = await deps.healthCheck().catch(() => ({ firestore: false, storage: false }));
-    const ok = Object.values(checks).every(Boolean);
-    res.status(ok ? 200 : 503).json({ ok, checks });
-  });
+  app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
   app.use("/api/audits", auditsRouter(deps));
 

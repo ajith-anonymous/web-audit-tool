@@ -1,10 +1,7 @@
 import type { Browser } from "playwright";
 import { FINDING_CATEGORIES, type AuditReport, type Finding, type Severity } from "@website-audit/shared";
-import type { ScreenshotName } from "../lib/storage.js";
 
-export type ShotMap = Partial<Record<ScreenshotName, { jpeg: Buffer; path: string | null }>>;
-
-interface PdfInput {
+export interface ReportPdfInput {
   report: AuditReport;
   websiteUrl: string;
   hostname: string;
@@ -16,20 +13,6 @@ const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const SEV_COLOR: Record<Severity, string> = { Critical: "#b91c1c", High: "#c2410c", Medium: "#a16207", Low: "#475569" };
-
-const CATEGORY_SHOTS: Record<string, ScreenshotName[]> = {
-  Homepage: ["homepage-mobile", "homepage-desktop"],
-  "Product Listing Page": ["collection-mobile", "collection-2-mobile"],
-  "Product Detail Page": ["product-mobile", "product-2-mobile", "product-3-mobile"],
-  Cart: ["add-to-cart-mobile", "cart-mobile"],
-  Checkout: ["checkout-mobile"],
-};
-
-function shotTag(shots: ShotMap, name: ScreenshotName, cls = "shot") {
-  const s = shots[name];
-  if (!s) return "";
-  return `<figure class="${cls}"><img src="data:image/jpeg;base64,${s.jpeg.toString("base64")}" alt="${esc(name)}"><figcaption>${esc(name.replace(/-/g, " "))}</figcaption></figure>`;
-}
 
 function findingCard(f: Finding) {
   return `<div class="finding">
@@ -43,7 +26,7 @@ function findingCard(f: Finding) {
   </div>`;
 }
 
-export function reportHtml(input: PdfInput, shots: ShotMap): string {
+export function reportHtml(input: ReportPdfInput): string {
   const { report: r } = input;
   const date = new Date(r.generatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
   const psi = r.performance.pageSpeed;
@@ -54,11 +37,9 @@ export function reportHtml(input: PdfInput, shots: ShotMap): string {
     const fs = r.findings.filter((f) => f.category === cat);
     const passed = r.checks.filter((c) => c.category === cat && c.status === "pass").length;
     const nv = r.checks.filter((c) => c.category === cat && c.status === "not_verified").length;
-    const shotsHtml = (CATEGORY_SHOTS[cat] ?? []).map((n) => shotTag(shots, n)).join("");
     return `<section class="cat">
       <h2>${esc(cat)}</h2>
       <p class="muted">${fs.length} finding${fs.length === 1 ? "" : "s"} · ${passed} check${passed === 1 ? "" : "s"} passed · ${nv} not verified</p>
-      ${shotsHtml ? `<div class="shots">${shotsHtml}</div>` : ""}
       ${fs.map(findingCard).join("") || `<p class="ok">No issues found by the automated checks in this area.</p>`}
     </section>`;
   }).join("");
@@ -84,10 +65,6 @@ export function reportHtml(input: PdfInput, shots: ShotMap): string {
   th { color: #5b6478; font-weight: 600; }
   td.num { font-variant-numeric: tabular-nums; }
   section.cat { break-before: page; }
-  .shots { display: flex; gap: 8pt; margin: 6pt 0 10pt; flex-wrap: wrap; }
-  .shot { margin: 0; width: 128pt; }
-  .shot img { width: 100%; border: 1px solid #d4d8e3; border-radius: 6pt; max-height: 260pt; object-fit: cover; object-position: top; }
-  .shot figcaption { font-size: 7.5pt; color: #5b6478; text-align: center; }
   .finding { border: 1px solid #e6e8ef; border-radius: 8pt; padding: 8pt 10pt; margin: 0 0 8pt; break-inside: avoid; }
   .f-head { display: flex; align-items: center; gap: 8pt; margin-bottom: 4pt; }
   .sev { color: #fff; border-radius: 99pt; padding: 1pt 7pt; font-size: 8pt; font-weight: 700; }
@@ -105,7 +82,7 @@ export function reportHtml(input: PdfInput, shots: ShotMap): string {
   <div class="cover">
     <div class="brand">Website Audit</div>
     <h1>${esc(input.websiteTitle ?? input.hostname)}</h1>
-    <div class="meta"><span>${esc(input.websiteUrl)}</span><span>Audit date: ${esc(date)}</span><span>Device: Mobile 390×844 (+ desktop 1440×900 homepage)</span>${r.platform ? `<span>Platform: ${esc(r.platform)}</span>` : ""}</div>
+    <div class="meta"><span>${esc(input.websiteUrl)}</span><span>Audit date: ${esc(date)}</span><span>Device: Mobile 390×844</span>${r.platform ? `<span>Platform: ${esc(r.platform)}</span>` : ""}</div>
   </div>
 
   <h3>Executive summary</h3>
@@ -157,13 +134,13 @@ export function reportHtml(input: PdfInput, shots: ShotMap): string {
   </body></html>`;
 }
 
-/** Render with a network-less context: only the inline HTML and data: images are used. */
-export async function renderReportPdf(browser: Browser, input: PdfInput, shots: ShotMap): Promise<Buffer> {
+/** Render from stored report data only; the context cannot access external network resources. */
+export async function renderReportPdf(browser: Browser, input: ReportPdfInput): Promise<Buffer> {
   const ctx = await browser.newContext({ javaScriptEnabled: false });
   try {
-    await ctx.route("**/*", (r) => (r.request().url().startsWith("data:") ? r.continue() : r.abort()));
+    await ctx.route("**/*", (r) => r.abort());
     const page = await ctx.newPage();
-    await page.setContent(reportHtml(input, shots), { waitUntil: "load" });
+    await page.setContent(reportHtml(input), { waitUntil: "load" });
     return await page.pdf({ format: "A4", printBackground: true, displayHeaderFooter: true, headerTemplate: "<span></span>",
       footerTemplate: `<div style="font-size:7pt;color:#94a3b8;width:100%;text-align:center">Website Audit · ${esc(input.hostname)} · page <span class="pageNumber"></span> of <span class="totalPages"></span></div>`,
       margin: { top: "16mm", bottom: "16mm", left: "14mm", right: "14mm" } });

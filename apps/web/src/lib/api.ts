@@ -8,6 +8,7 @@ export interface ReportResponse {
 }
 
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+let activeSession: { id: string; token: string } | null = null;
 
 export class ApiError extends Error {
   constructor(
@@ -19,10 +20,24 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+function sessionHeaders(id: string) {
+  const headers = new Headers();
+  if (activeSession?.id === id) headers.set("x-audit-session", activeSession.token);
+  return headers;
+}
+
+async function request<T>(path: string, init?: RequestInit, sessionId?: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+    const headers = new Headers(init?.headers);
+    headers.set("content-type", "application/json");
+    if (sessionId && activeSession?.id === sessionId) {
+      headers.set("x-audit-session", activeSession.token);
+    }
+    res = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers,
+    });
   } catch {
     throw new ApiError(0, "network", "We couldn't reach the audit service. Check your connection and try again.");
   }
@@ -37,13 +52,48 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const IS_PREVIEW = import.meta.env.VITE_PREVIEW_MODE === "1";
 
 const httpApi = {
-  createAudit: (url: string) => request<CreateAuditResponse>("/api/audits", { method: "POST", body: JSON.stringify({ url }) }),
-  getAudit: (id: string, signal?: AbortSignal) => request<AuditPublicView>(`/api/audits/${encodeURIComponent(id)}`, { signal }),
-  getReport: (id: string) => request<ReportResponse>(`/api/audits/${encodeURIComponent(id)}/report`),
+  async createAudit(url: string) {
+    const created = await request<CreateAuditResponse>("/api/audits", { method: "POST", body: JSON.stringify({ url }) });
+    endActiveSession();
+    activeSession = { id: created.id, token: created.sessionToken };
+    return created;
+  },
+  getAudit: (id: string, signal?: AbortSignal) => request<AuditPublicView>(`/api/audits/${encodeURIComponent(id)}`, { signal }, id),
+  getReport: (id: string) => request<ReportResponse>(`/api/audits/${encodeURIComponent(id)}/report`, undefined, id),
+  async downloadPdf(id: string) {
+    let response: Response;
+    try {
+      response = await fetch(`${BASE}/api/audits/${encodeURIComponent(id)}/report.pdf`, { headers: sessionHeaders(id) });
+    } catch {
+      throw new ApiError(0, "network", "We couldn't reach the audit service. Check your connection and try again.");
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const err = (body as ApiErrorBody | null)?.error;
+      throw new ApiError(response.status, err?.code ?? "unknown", err?.message ?? `Request failed (${response.status}).`);
+    }
+    const blobUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    const filename = response.headers.get("content-disposition")?.match(/filename="([^"]+)"/)?.[1] ?? "website-audit-report.pdf";
+    link.href = blobUrl;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  },
 };
 
-export const screenshotUrl = (id: string, name: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/screenshots/${encodeURIComponent(name)}`;
-export const pdfUrl = (id: string) => `${BASE}/api/audits/${encodeURIComponent(id)}/report.pdf`;
+function endActiveSession() {
+  if (!activeSession || typeof navigator === "undefined") return;
+  const { id, token } = activeSession;
+  activeSession = null;
+  const body = new URLSearchParams({ sessionToken: token });
+  const path = `${BASE}/api/audits/${encodeURIComponent(id)}/session/end`;
+  if (!navigator.sendBeacon(path, body)) {
+    void fetch(path, { method: "POST", body, keepalive: true });
+  }
+}
+
+if (typeof window !== "undefined") window.addEventListener("pagehide", endActiveSession);
 
 /**
  * Preview builds (VITE_PREVIEW_MODE=1) have no backend. This stand-in keeps audits in memory and
@@ -66,7 +116,7 @@ const previewApi: typeof httpApi = {
       id, websiteUrl: norm.url, hostname: norm.hostname, websiteTitle: null, status: "queued", progress: computeProgress(stages),
       currentStage: null, stages, device: "mobile", createdAt: now, updatedAt: now, completedAt: null, error: null,
     });
-    return { id, status: "queued" };
+    return { id, status: "queued", sessionToken: id };
   },
   async getAudit(id) {
     const a = previewStore.get(id);
@@ -75,6 +125,9 @@ const previewApi: typeof httpApi = {
   },
   async getReport() {
     throw new ApiError(409, "report_not_ready", "Reports need the backend, which isn't connected in this preview.");
+  },
+  async downloadPdf() {
+    throw new ApiError(501, "not_implemented", "PDF downloads need the backend, which isn't connected in this preview.");
   },
 };
 
